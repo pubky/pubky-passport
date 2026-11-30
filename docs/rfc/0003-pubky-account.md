@@ -60,7 +60,7 @@ flowchart LR
 
 ## Sign-in screen
 
-One screen on the signer, in Aldert's layout:
+One screen on the signer:
 
 - Pubkys already in this browser come first.
 - Then **Google, Apple, Pubky Ring and Bitkit** as equal choices.
