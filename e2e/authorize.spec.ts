@@ -142,6 +142,10 @@ test("scrubs a valid request and renders only safe review data", async ({ page, 
   await expect(page).toHaveURL(/\/authorize$/u);
   await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
   await expect(page.getByLabel("Signing in to client.example")).toBeVisible();
+  await expect(page.getByTestId("authorization-summary")).toHaveText(
+    "A service is requesting permission to read and edit your example.app data.",
+  );
+  await page.getByRole("button", { name: "Show Details", exact: true }).click();
   await expect(page.getByText("/pub/example.app/", { exact: true })).toBeVisible();
 
   const renderedReview = await page.locator("main").innerHTML();
@@ -244,20 +248,32 @@ for (const decline of ["none", "one", "all"] as const) {
     }
     await page.goto(authorizationUrl(request.href));
 
-    const chat = page.getByRole("checkbox", {
-      name: "Encrypt and decrypt content /priv/chat/v1/",
+    await expect(page.getByTestId("authorization-summary")).toHaveText(
+      "A service is requesting permission to read and edit your chat and notes data, including private and encrypted data.",
+    );
+    await page.getByRole("button", { name: "Show Details", exact: true }).click();
+    const chat = page.getByRole("switch", {
+      name: "Allow access to encrypted data in /priv/chat/v1/",
       exact: true,
     });
-    const notes = page.getByRole("checkbox", {
-      name: "Encrypt and decrypt content /priv/notes/v1/",
+    const notes = page.getByRole("switch", {
+      name: "Allow access to encrypted data in /priv/notes/v1/",
       exact: true,
     });
     await expect(chat).toBeChecked();
     await expect(notes).toBeChecked();
-    await expect(page.getByText("Read,write", { exact: true })).toBeVisible();
-    await expect(page.getByText(/Once shared, the key cannot be revoked/)).toBeVisible();
-    if (decline !== "none") await chat.uncheck();
-    if (decline === "all") await notes.uncheck();
+    await expect(
+      page
+        .getByRole("region", { name: "Requested permissions" })
+        .getByRole("listitem")
+        .filter({ hasText: "/priv/chat/v1/" }),
+    ).toHaveText("/priv/chat/v1/: read, write, encrypted data");
+    await expect(
+      page.getByText(/Removing access later will not take back shared encryption keys\./u),
+    ).toBeVisible();
+    if (decline !== "none") await chat.click();
+    if (decline === "all") await notes.click();
+    if (decline !== "none") await expect(chat).not.toBeChecked();
 
     const approval = page.waitForRequest(
       (outgoing) =>
@@ -267,6 +283,13 @@ for (const decline of ["none", "one", "all"] as const) {
     const payload = (await approval).postDataBuffer();
     expect(payload?.subarray(0, 14).toString()).toBe("pubky-hpke-v1\0");
     await expect(page.getByRole("heading", { name: "Authorization complete." })).toBeVisible();
+    await expect(page.getByTestId("authorization-summary")).toHaveText(
+      // Declining both keys leaves only chat's storage; notes asked for nothing else.
+      decline === "all"
+        ? "You gave the service permission to read and edit your chat data, including private data."
+        : "You gave the service permission to read and edit your chat and notes data, including private and encrypted data.",
+    );
+    await expect(page.getByText("Authorized with", { exact: false })).toBeAttached();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       await page.evaluate(() => innerWidth),
     );
@@ -300,7 +323,7 @@ test("manual entry reloads into fragment-backed capability review", async ({ pag
   expect(await page.evaluate(() => window.location.hash)).toBe("");
 });
 
-test("authorization keeps its mobile card and stacked actions in wide tabs", async ({ page }) => {
+test("authorization keeps its mobile card and paired actions in wide tabs", async ({ page }) => {
   await installLocalIdentityFixture(page);
   for (const viewport of [
     { width: 375, height: 812 },
@@ -310,20 +333,26 @@ test("authorization keeps its mobile card and stacked actions in wide tabs", asy
     await page.goto(authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`)));
     await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
     const boxes = await Promise.all(
-      ["Manage", "Switch", "Cancel", "Authorize"].map((name) =>
+      ["Manage", "Switch", "Show Details", "Cancel", "Authorize"].map((name) =>
         page.getByRole("button", { name, exact: true }).boundingBox(),
       ),
     );
-    const [manage, switchIdentity, cancel, authorize] = boxes;
-    if (!manage || !switchIdentity || !cancel || !authorize) {
+    const [manage, switchIdentity, details, cancel, authorize] = boxes;
+    if (!manage || !switchIdentity || !details || !cancel || !authorize) {
       throw new Error("Authorization action buttons must be visible");
     }
     expectWithinOnePixel(manage.y, switchIdentity.y);
     expectWithinOnePixel(manage.width, switchIdentity.width);
     expect(switchIdentity.x).toBeGreaterThan(manage.x + manage.width);
-    expect(authorize.y).toBeGreaterThanOrEqual(cancel.y + cancel.height);
-    expectWithinOnePixel(authorize.x, cancel.x);
+    // Show Details spans the column above Cancel | Authorize, which share one row.
+    expect(details.y).toBeGreaterThanOrEqual(manage.y + manage.height);
+    expectWithinOnePixel(details.x, cancel.x);
+    expectWithinOnePixel(details.width, authorize.x + authorize.width - cancel.x);
+    expectWithinOnePixel(cancel.y - (details.y + details.height), 16);
+    expectWithinOnePixel(authorize.y, cancel.y);
     expectWithinOnePixel(authorize.width, cancel.width);
+    expectWithinOnePixel(authorize.x - (cancel.x + cancel.width), 12);
+    for (const box of [details, cancel, authorize]) expectWithinOnePixel(box.height, 60);
     expect(
       await page.locator("main").evaluate((element) => element.getBoundingClientRect().width),
     ).toBeLessThanOrEqual(375);
@@ -358,6 +387,7 @@ test("Manage and Backup return to the original authorization request", async ({ 
   await installLocalIdentityFixture(page);
   await page.goto(authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`)));
   await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+  await page.getByRole("button", { name: "Show Details", exact: true }).click();
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Manage identity." })).toBeVisible();
   await page.getByRole("button", { name: "Backup", exact: true }).click();
@@ -365,6 +395,8 @@ test("Manage and Backup return to the original authorization request", async ({ 
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+  // The details the user opened are still open.
+  await expect(page.getByRole("button", { name: "Hide Details", exact: true })).toBeVisible();
   await expect(page.getByText("/pub/example.app/", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Authorize", exact: true })).toBeEnabled();
   await expect(page).toHaveURL(/\/authorize$/u);

@@ -6,6 +6,11 @@ export type ConsentCapability = Readonly<{
   encrypt: boolean;
 }>;
 
+/** The root and the whole public or private tree: access not limited to one app namespace. */
+export function isBroadScope(path: string): boolean {
+  return path === "/" || path === "/pub/" || path === "/priv/";
+}
+
 /** A directory key can derive every descendant's key; a file key covers only that file. */
 export function scopeCoversPath(scope: string, path: string): boolean {
   return scope === path || (scope.endsWith("/") && path.startsWith(scope));

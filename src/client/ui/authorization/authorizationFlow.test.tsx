@@ -163,6 +163,13 @@ const ENCRYPTED_REVIEW = {
   ],
 } as const;
 
+const allowSwitch = (path: string) =>
+  screen.getByRole("switch", { name: `Allow access to encrypted data in ${path}` });
+
+async function showDetails(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Show Details" }));
+}
+
 function removeMockIdentity(publicKeyZ32: string) {
   if (!MOCKS.catalog) return Result.err({ code: "storage_unavailable" as const });
   const identities = MOCKS.catalog.identities.filter(
@@ -216,18 +223,15 @@ describe("AuthorizationFlow", () => {
     const user = userEvent.setup();
     MOCKS.authorizationState = { status: "review", review: ENCRYPTED_REVIEW };
     renderFlow();
-    await user.click(
-      await screen.findByRole("checkbox", { name: "Encrypt and decrypt content /priv/chat/" }),
-    );
+    await showDetails(user);
+    await user.click(allowSwitch("/priv/chat/"));
     await user.click(screen.getByRole("button", { name: "Switch" }));
     await user.click(screen.getByRole("button", { name: /Second User/u }));
 
-    expect(
-      screen.getByRole("checkbox", { name: "Encrypt and decrypt content /priv/chat/" }),
-    ).not.toBeChecked();
-    expect(
-      screen.getByRole("checkbox", { name: "Encrypt and decrypt content /priv/notes/" }),
-    ).toBeChecked();
+    // The details stay open, so the user comes back to the switches they changed.
+    expect(screen.getByRole("button", { name: "Hide Details" })).toBeInTheDocument();
+    expect(allowSwitch("/priv/chat/")).not.toBeChecked();
+    expect(allowSwitch("/priv/notes/")).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Authorize" }));
     expect(MOCKS.approve).toHaveBeenCalledExactlyOnceWith(SECOND.publicIdentity.publicKeyZ32, [
       "/priv/chat/",
@@ -235,6 +239,7 @@ describe("AuthorizationFlow", () => {
   });
 
   it("shows the requested permissions and active identity", async () => {
+    const user = userEvent.setup();
     renderFlow();
 
     expect(
@@ -258,20 +263,32 @@ describe("AuthorizationFlow", () => {
       "M15 3H19C19.5304 3 20.0391 3.21071 20.4142 3.58579C20.7893 3.96086 21 4.46957 21 5V19C21 19.5304 20.7893 20.0391 20.4142 20.4142C20.0391 20.7893 19.5304 21 19 21H15M10 7L15 12L10 17M15 12H3",
     );
     expect(screen.getAllByLabelText("Signing in to requesting.app")).toHaveLength(1);
-    expect(screen.getByText("/pub/requesting.app/")).toBeInTheDocument();
-    expect(screen.getByText("Read,write").parentElement).toHaveClass("min-h-5", "items-center");
+    expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
+      "A service is requesting permission to read and edit your requesting.app and paykit data.",
+    );
     expect(screen.getByText("First User")).toBeInTheDocument();
+    expect(MOCKS.createAuthorizationController).toHaveBeenCalledWith();
+    const actions = screen.getByRole("button", { name: "Cancel" }).closest(".grid");
+    expect(actions).toHaveClass("grid-cols-2", "gap-3");
+    expect(actions?.parentElement).toHaveClass("mt-auto");
+    expect(actions?.parentElement).toContainElement(
+      screen.getByRole("button", { name: "Show Details" }),
+    );
+
+    await showDetails(user);
+    expect(screen.getByText("/pub/requesting.app/").closest("li")).toHaveClass(
+      "min-h-5",
+      "items-center",
+    );
+    expect(screen.getByText("/pub/requesting.app/").closest("li")).toHaveTextContent(
+      "/pub/requesting.app/: read, write",
+    );
+    expect(screen.getByText("/pub/paykit/").closest("li")).toHaveTextContent("/pub/paykit/: read");
     expect(
       screen.getByText(
         "Make sure you trust this service, browser, or device before authorizing with your pubky.",
-        { exact: false },
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/allow requesting\.app to read and update your data/u),
-    ).toBeInTheDocument();
-    expect(MOCKS.createAuthorizationController).toHaveBeenCalledWith();
-    expect(screen.getByRole("button", { name: "Cancel" }).closest(".grid")).toHaveClass("mt-auto");
   });
 
   it("shows the validated callback host for a grant request", async () => {
@@ -289,9 +306,7 @@ describe("AuthorizationFlow", () => {
     expect(
       await screen.findByRole("heading", { name: "Sign in to trusted.example" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/allow trusted\.example to read and update your data/u),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Signing in to trusted.example")).toBeInTheDocument();
   });
 
   it("uses x-source for the title and the validated callback host for the context band", async () => {
@@ -310,7 +325,11 @@ describe("AuthorizationFlow", () => {
       await screen.findByRole("heading", { name: "Sign in to Trusted App" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Signing in to trusted.example")).toBeInTheDocument();
-    expect(screen.getByText(/allow Trusted App to read and update your data/u)).toBeInTheDocument();
+    // The self-declared name stays in the heading; the request sentence says "A service".
+    expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
+      /^A service is requesting permission/u,
+    );
+    expect(screen.getByTestId("authorization-summary")).not.toHaveTextContent("Trusted App");
     expect(screen.queryByLabelText("Signing in to Trusted App")).not.toBeInTheDocument();
   });
 
@@ -460,14 +479,19 @@ describe("AuthorizationFlow", () => {
       },
     };
 
+    const user = userEvent.setup();
     renderFlow();
+    await showDetails(user);
 
-    const permissionHeading = await screen.findByRole("heading", {
-      name: "Requested permissions",
-    });
-    const permissionSection = permissionHeading.closest("section");
-    expect(permissionHeading).toHaveClass("leading-5");
-    expect(permissionSection).toHaveClass("p-[15px]");
+    const permissionSection = screen.getByRole("region", { name: "Requested permissions" });
+    expect(permissionSection).toHaveClass(
+      "p-4",
+      "rounded-[12px]",
+      "border-border",
+      "bg-popover",
+      "shadow-xl",
+    );
+    expect(permissionSection).toHaveTextContent(/^Requested permissionsFolderPermissions/u);
     expect(
       Array.from(permissionSection?.querySelectorAll("bdi") ?? [], (path) => path.textContent),
     ).toEqual(["/pub/ordinary.app/", "/pub/", "/priv/vault/", "/"]);
@@ -476,11 +500,11 @@ describe("AuthorizationFlow", () => {
   it.each([
     [
       { path: "/pub/app/", read: true, write: false, encrypt: false, scope: "specific" as const },
-      /allow requesting\.app to read your data/u,
+      "A service is requesting permission to read your app data.",
     ],
     [
       { path: "/pub/app/", read: false, write: true, encrypt: false, scope: "specific" as const },
-      /allow requesting\.app to update your data/u,
+      "A service is requesting permission to edit your app data.",
     ],
   ])("describes the requested actions accurately", async (capability, expectedText) => {
     MOCKS.authorizationState = {
@@ -490,7 +514,7 @@ describe("AuthorizationFlow", () => {
 
     renderFlow();
 
-    expect(await screen.findByText(expectedText)).toBeInTheDocument();
+    expect(await screen.findByTestId("authorization-summary")).toHaveTextContent(expectedText);
   });
 
   it("states when sign-in requests no data access", async () => {
@@ -499,10 +523,15 @@ describe("AuthorizationFlow", () => {
       review: { ...REVIEW, capabilities: [] },
     };
 
+    const user = userEvent.setup();
     renderFlow();
 
-    expect(await screen.findByText(/does not ask for data access/u)).toBeInTheDocument();
-    expect(screen.getByText("No data permissions requested.")).toBeInTheDocument();
+    expect(await screen.findByTestId("authorization-summary")).toHaveTextContent(
+      "A service wants to verify your pubky identity.",
+    );
+    await showDetails(user);
+    expect(screen.getByRole("region", { name: "Identity verification" })).toBeInTheDocument();
+    expect(screen.getByText(/It does not grant access to your data\./u)).toBeInTheDocument();
   });
 
   it("uses a neutral requester label when no callback host exists", async () => {
@@ -517,9 +546,9 @@ describe("AuthorizationFlow", () => {
     expect(
       await screen.findByRole("heading", { name: "Sign in to this service" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/allow this service to read and update your data/u),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
+      /^A service is requesting permission/u,
+    );
     expect(document.querySelector("[data-passport-context-band]")).not.toBeInTheDocument();
   });
 
@@ -594,21 +623,16 @@ describe("AuthorizationFlow", () => {
     const user = userEvent.setup();
     MOCKS.authorizationState = { status: "review", review: ENCRYPTED_REVIEW };
     renderFlow();
-    await user.click(
-      screen.getByRole("checkbox", { name: "Encrypt and decrypt content /priv/chat/" }),
-    );
+    await showDetails(user);
+    await user.click(allowSwitch("/priv/chat/"));
     await user.click(screen.getByRole("button", { name: "Manage" }));
     await user.click(screen.getByRole("button", { name: "Backup" }));
     expect(screen.getByRole("heading", { name: "Encrypted backup." })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back" }));
     await user.click(screen.getByRole("button", { name: "Back" }));
 
-    expect(
-      screen.getByRole("checkbox", { name: "Encrypt and decrypt content /priv/chat/" }),
-    ).not.toBeChecked();
-    expect(
-      screen.getByRole("checkbox", { name: "Encrypt and decrypt content /priv/notes/" }),
-    ).toBeChecked();
+    expect(allowSwitch("/priv/chat/")).not.toBeChecked();
+    expect(allowSwitch("/priv/notes/")).toBeChecked();
     expect(MOCKS.approve).not.toHaveBeenCalled();
     expect(MOCKS.cancel).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Authorize" }));
@@ -1044,10 +1068,11 @@ describe("AuthorizationFlow", () => {
     };
     renderFlow();
 
-    await user.click(
-      await screen.findByRole("checkbox", { name: "Encrypt and decrypt content /priv/chat/v1/" }),
+    await showDetails(user);
+    await user.click(allowSwitch("/priv/chat/v1/"));
+    expect(screen.getByTitle("/priv/chat/v1/").closest("li")).toHaveTextContent(
+      "/priv/chat/v1/: read, write",
     );
-    expect(screen.getByText("Read,write")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Authorize" }));
 
     expect(MOCKS.approve).toHaveBeenCalledWith(FIRST.publicIdentity.publicKeyZ32, [
@@ -1068,10 +1093,11 @@ describe("AuthorizationFlow", () => {
     };
     renderFlow();
 
-    expect(
-      await screen.findByRole("checkbox", { name: "Encrypt and decrypt content /pub/chat/" }),
-    ).toBeChecked();
-    expect(screen.queryByText("Read")).not.toBeInTheDocument();
+    await showDetails(user);
+    expect(allowSwitch("/pub/chat/")).toBeChecked();
+    expect(screen.getByTitle("/pub/chat/").closest("li")).toHaveTextContent(
+      "/pub/chat/: encrypted data",
+    );
     await user.dblClick(screen.getByRole("button", { name: "Authorize" }));
 
     expect(MOCKS.approve).toHaveBeenCalledExactlyOnceWith(FIRST.publicIdentity.publicKeyZ32);
@@ -1088,6 +1114,43 @@ describe("AuthorizationFlow", () => {
 
     window.dispatchEvent(new PageTransitionEvent("pagehide"));
     await waitFor(() => expect(MOCKS.dispose).toHaveBeenCalledOnce());
+  });
+
+  it("shows what was granted and which pubky approved it when the app cannot be reached", async () => {
+    const user = userEvent.setup();
+    MOCKS.authorizationState = { status: "review", review: ENCRYPTED_REVIEW };
+    renderFlow();
+    await showDetails(user);
+    await user.click(allowSwitch("/priv/notes/"));
+    await user.click(screen.getByRole("button", { name: "Authorize" }));
+    expect(MOCKS.approve).toHaveBeenCalledWith(FIRST.publicIdentity.publicKeyZ32, ["/priv/notes/"]);
+
+    MOCKS.authorizationState = { status: "approved" };
+    act(() => MOCKS.authorizationListener?.());
+
+    expect(
+      await screen.findByRole("heading", { name: "Authorization complete." }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
+      "You gave the service permission to read and edit your chat and notes data, including private and encrypted data.",
+    );
+    const chip = screen.getByText("Authorized with", { exact: false }).parentElement;
+    expect(chip).toHaveTextContent(/^Authorized with/u);
+    expect(chip).toHaveTextContent("First User");
+    expect(chip).toHaveTextContent("firs...-key");
+  });
+
+  it("says only the pubky was verified after an identity-only approval", async () => {
+    const user = userEvent.setup();
+    MOCKS.authorizationState = { status: "review", review: { ...REVIEW, capabilities: [] } };
+    renderFlow();
+    await user.click(await screen.findByRole("button", { name: "Authorize" }));
+    MOCKS.authorizationState = { status: "approved" };
+    act(() => MOCKS.authorizationListener?.());
+
+    expect(await screen.findByTestId("authorization-summary")).toHaveTextContent(
+      "You gave the service permission to verify your pubky identity.",
+    );
   });
 
   it.each([

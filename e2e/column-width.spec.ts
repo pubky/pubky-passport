@@ -16,6 +16,13 @@ const PUBLIC_KEY = "1aeh1m9m47shq8ixa7ikaunjb81ierse9by6f7wnkbxzj4dddwdy";
 const SECRET = "kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8";
 const REQUEST = `pubkyauth://signin?caps=/pub/example.app/:rw&relay=https://relay.client.example/inbox&secret=${SECRET}&x-source=Client&x-cancel=https%3A%2F%2Fclient.example%2Fcancel`;
 const AUTHORIZE = `/authorize#d=${encodeURIComponent(REQUEST)}`;
+const DETAILS_CAPS = [
+  "/pub/example.app/:rw",
+  "/priv/example.app/a/very/long/folder/name/that/cannot/fit/in/the/column/:rwe",
+  "/priv/notes/v1/:e",
+].join(",");
+const DETAILS_REQUEST = `pubkyauth://signin_grant?caps=${DETAILS_CAPS}&relay=https://relay.client.example/inbox&cid=client.example&cpk=5jsjx1o6fzu6aeeo697r3i5rx15zq41kikcye8wtwdqm4nb4tryo&af=v1&epk=${SECRET}&x-source=Client&x-cancel=https%3A%2F%2Fclient.example%2Fcancel`;
+const AUTHORIZE_DETAILS = `/authorize#d=${encodeURIComponent(DETAILS_REQUEST)}`;
 const COLUMN = 375;
 const VIEWPORTS = [
   { width: 1280, height: 800 },
@@ -165,6 +172,28 @@ for (const viewport of VIEWPORTS) {
       await page.goto(AUTHORIZE);
       await expect(page.getByRole("button", { name: "Authorize", exact: true })).toBeVisible();
       await expectColumn(page, viewport.width);
+      await page.getByRole("button", { name: "Show Details", exact: true }).click();
+      await expect(page.getByRole("region", { name: "Requested permissions" })).toBeVisible();
+      await expectColumn(page, viewport.width);
+    });
+
+    test("authorization details with long and encrypted paths stay in the column", async ({
+      page,
+    }) => {
+      await seedIdentity(page);
+      await page.goto(AUTHORIZE_DETAILS);
+      await page.getByRole("button", { name: "Show Details", exact: true }).click();
+      await expect(page.getByRole("region", { name: "Encrypted data" })).toBeVisible();
+      await expectColumn(page, viewport.width);
+      await page.getByRole("button", { name: /^Show (all|full paths)/u }).click();
+      const dialog = page.getByRole("dialog", { name: "Requested permissions" });
+      await expect(dialog).toBeVisible();
+      const box = await dialog.boundingBox();
+      expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+      // A bottom sheet on phones (as wide as the screen), at most 375px from 640px up.
+      expect(box?.width ?? Infinity).toBeLessThanOrEqual(
+        viewport.width < 640 ? viewport.width : COLUMN,
+      );
     });
 
     test("the Terms of Service page keeps its reading layout", async ({ page }) => {
@@ -282,6 +311,14 @@ test.describe("dialogs at 1280", () => {
     await page.goto("/authorize");
     await page.getByRole("button", { name: "Scan QR", exact: true }).click();
     await expectDialogWidth(page.getByRole("dialog", { name: "Scan QR code" }));
+  });
+
+  test("the full permission list is at most 375px", async ({ page }) => {
+    await seedIdentity(page);
+    await page.goto(AUTHORIZE_DETAILS);
+    await page.getByRole("button", { name: "Show Details", exact: true }).click();
+    await page.getByRole("button", { name: /^Show (all|full paths)/u }).click();
+    await expectDialogWidth(page.getByRole("dialog", { name: "Requested permissions" }));
   });
 
   test("the detach confirmation is at most 375px", async ({ page }) => {

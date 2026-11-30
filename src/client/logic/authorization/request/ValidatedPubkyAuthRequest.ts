@@ -10,7 +10,7 @@ import {
   type PubkyAuthParseError,
 } from "./parser/pubkyAuthRequestParser";
 import type { ValidatedPubkyAuthCallbacks } from "./parser/pubkyAuthUrls";
-import { withDeclinedEncryption } from "./capabilityConsent";
+import { isBroadScope, withDeclinedEncryption } from "./capabilityConsent";
 
 /** One safe capability row rendered during authorization review. */
 type AuthorizationCapability = Readonly<{
@@ -152,7 +152,7 @@ function createAuthorizationReview(
 }
 
 function getCapabilityScope(path: string): AuthorizationCapability["scope"] {
-  return path === "/" || path === "/pub/" || path === "/priv/" ? "broad" : "specific";
+  return isBroadScope(path) ? "broad" : "specific";
 }
 
 function getCallbackHost(callbacks: Readonly<ValidatedPubkyAuthCallbacks>): string | undefined {
