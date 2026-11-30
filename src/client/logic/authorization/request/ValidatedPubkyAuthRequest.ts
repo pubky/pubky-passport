@@ -10,6 +10,7 @@ import {
   type PubkyAuthParseError,
 } from "./parser/pubkyAuthRequestParser";
 import type { ValidatedPubkyAuthCallbacks } from "./parser/pubkyAuthUrls";
+import { withDeclinedEncryption } from "./capabilityConsent";
 
 /** One safe capability row rendered during authorization review. */
 type AuthorizationCapability = Readonly<{
@@ -88,17 +89,13 @@ export class ValidatedPubkyAuthRequest {
     );
     if (declinedEncryptionPaths.some((path) => !encryptionPaths.has(path))) return undefined;
 
-    const capabilities = this.review.capabilities.flatMap((capability) => {
-      // A directory key can derive all descendant keys. Removing a child permission must
-      // therefore remove a covering directory key as well, while retaining its storage access.
-      const encrypt =
-        capability.encrypt &&
-        !declinedEncryptionPaths.some(
-          (path) =>
-            capability.path === path ||
-            (capability.path.endsWith("/") && path.startsWith(capability.path)),
-        );
-      const actions = `${capability.read ? "r" : ""}${capability.write ? "w" : ""}${encrypt ? "e" : ""}`;
+    // A directory key can derive all descendant keys. Removing a child permission must
+    // therefore remove a covering directory key as well, while retaining its storage access.
+    const capabilities = withDeclinedEncryption(
+      this.review.capabilities,
+      declinedEncryptionPaths,
+    ).flatMap((capability) => {
+      const actions = `${capability.read ? "r" : ""}${capability.write ? "w" : ""}${capability.encrypt ? "e" : ""}`;
       return actions ? [`${capability.path}:${actions}`] : [];
     });
     return capabilities.join(",");
