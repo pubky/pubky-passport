@@ -5,7 +5,7 @@ Status: **Draft**. This is the agreed direction for sign-in, sign-up and account
 ## In short
 
 - **Pubky Account** is the one place where people sign in, sign up and manage their pubky, for every Pubky app. It is today's Passport, renamed.
-- Inside, Pubky Account runs on two hosts from one codebase. The **signer** (`passport.pubky.app`) holds the key and runs the sign-in pop-up. **Account management** (`accounts.pubky.app`) handles profile, files and homeserver tools with a grant. No other site ever sees the key.
+- Inside, Pubky Account runs on two hosts from one codebase. The **signer** (`passport.pubky.app`) holds the key and runs the sign-in pop-up. **Account management** (`account.pubky.app`) handles profile, files and homeserver tools with a grant. No other site ever sees the key.
 - **Pubky Suite** signs our own apps in with one approval (parent and child grants). It is today's "Pubky Accounts" prototype, renamed.
 - **Homegate** is an optional front door in front of a homeserver. It checks new users (SMS, Lightning, Google, Apple, …) and hands out sign-up codes. Anyone can run one.
 - Everything runs in the user's browser. Servers only see what their job needs.
@@ -15,13 +15,13 @@ Status: **Draft**. This is the agreed direction for sign-in, sign-up and account
 The old names were confusing, so they changed:
 
 - **Pubky Passport** → **Pubky Account** (the product people see).
-  - Its signer part stays on `passport.pubky.app`, because existing keys and backups are tied to that address.
-  - Its management part is new, proposed at `accounts.pubky.app`.
-- **Pubky Accounts** (the suite prototype) → **Pubky Suite**, proposed at `dashboard.pubky.app`.
+  - Its signer part stays on `passport.pubky.app` for now. Alternative: `vault.account.pubky.app`. Existing keys and Google or Apple backups are tied to the address they were made on, so moving the signer needs a migration for current users.
+  - Its management part is new, proposed at `account.pubky.app`.
+- **Pubky Accounts** (the suite prototype) → **Pubky Suite**, proposed at `suite.pubky.app`. Alternative: `dashboard.pubky.app`.
 - Older drafts said **Account Vault** (= the signer), **Accounts** (= account management) and **Dashboard** (= Suite).
 - **Mobile Signer** = Pubky Ring or Bitkit.
 
-Hostnames other than `passport.pubky.app` are proposals.
+All hostnames are open. This RFC uses the main choices: `passport.pubky.app`, `account.pubky.app` and `suite.pubky.app`.
 
 ## The pieces
 
@@ -32,7 +32,7 @@ flowchart LR
   suite -- no parent grant yet --> signer
   subgraph acct[Pubky Account]
     signer[Signer<br/>passport.pubky.app<br/>key, sign-in pop-up, Homegate, approvals]
-    mgmt[Account management<br/>accounts.pubky.app<br/>profile, files, homeserver tools]
+    mgmt[Account management<br/>account.pubky.app<br/>profile, files, homeserver tools]
     mgmt -- hidden bridge --> signer
   end
   signer --> sso[Google / Apple]
@@ -44,9 +44,9 @@ flowchart LR
 ```
 
 - **Signer** (`passport.pubky.app`): the key in browser storage, Google and Apple sign-in and backup, the whole sign-in and sign-up pop-up, the Homegate client, and every signature behind its own Authorize.
-- **Account management** (`accounts.pubky.app`): your pubkys, profile, files, homeserver usage and authorized apps. It works with a `/pub/` + `/priv/` grant and never sees the key, the recovery phrase or a Google or Apple token. Actions that need the key (export, move to Ring, attach or detach Google or Apple, log out, later Move and Mirror) open a confirm page on the signer and come back.
+- **Account management** (`account.pubky.app`): your pubkys, profile, files, homeserver usage and authorized apps. It works with a `/pub/` + `/priv/` grant and never sees the key, the recovery phrase or a Google or Apple token. Actions that need the key (export, move to Ring, attach or detach Google or Apple, log out, later Move and Mirror) open a confirm page on the signer and come back.
 - **Bridge:** a hidden signer page that only account management may frame. It returns public keys, storage use and the grant list, and signs account management's own grant. It has no buttons and never opens Google or Apple.
-- **Pubky Suite** (`dashboard.pubky.app`): holds a parent grant for the user and signs child grants for our apps, so one approval covers all of them. A parent grant can't open storage sessions itself; it only signs children.
+- **Pubky Suite** (`suite.pubky.app`): holds a parent grant for the user and signs child grants for our apps, so one approval covers all of them. A parent grant can't open storage sessions itself; it only signs children.
 - **SDK:** apps add one sign-in button with `@pubky/passport-auth` (in review). It opens the signer in a pop-up. Apps never need the account management address.
 
 ## Rules every change must keep
@@ -174,7 +174,7 @@ One approval covers Suite, its profile step and every Suite app while the parent
 
 ## Self-hosting
 
-- **The signer and account management:** one image with two hostnames (`VAULT_ORIGIN`, `ACCOUNTS_ORIGIN`). Setting both to one host runs everything on one host without the split, for dev or a personal instance.
+- **The signer and account management:** one image with two hostnames (`VAULT_ORIGIN`, `ACCOUNT_ORIGIN`). Setting both to one host runs everything on one host without the split, for dev or a personal instance.
 - **Without Google or Apple:** nothing to register. Any Homegate works for SMS, Lightning, IP and invite codes.
 - **With Google or Apple:** the operator needs their own Google OAuth client, and an Apple Developer account with a Services ID and iCloud container. Their Homegate must accept those client IDs.
 - **Backups stay with their instance:** a Google or Apple backup only opens through the instance and Homegate that made it. Recovery phrase, recovery file and Ring work anywhere.
@@ -203,7 +203,7 @@ One approval covers Suite, its profile step and every Suite app while the parent
 
 ## Open questions
 
-- **Hostnames:** final names for account management and Suite.
+- **Hostnames:** signer on `passport.pubky.app` or `vault.account.pubky.app`; Suite on `suite.pubky.app` or `dashboard.pubky.app`.
 - **Bridge in browsers:** needs a staging check in Chrome, Firefox, Safari (including private mode) and Brave.
 - **Suite request fields:** whether to move them into the fragment.
 - **Full-page redirects:** whether to add them for Google and Apple as an option for apps.
