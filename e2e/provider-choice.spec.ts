@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 import { APPLE_PORT } from "../playwright.config";
+import { expectAuthorizationReview } from "./support/authorizationReview";
 import { APPLE_AUTHORIZE, installFakeApple } from "./support/fakeApple";
 
 /** Passport with Apple login on; the default server has it off. */
@@ -413,7 +414,7 @@ test.describe("with Apple login on", () => {
     await installGoogleIdentity(page);
 
     await page.goto(authorizeUrl(APPLE_ORIGIN));
-    await expect(page.getByRole("heading", { name: "Sign in to Client" })).toBeVisible();
+    await expectAuthorizationReview(page, "client.example");
     await expect(page.getByText("Google User")).toBeVisible();
 
     await page.getByRole("button", { name: "Switch" }).click();
@@ -506,7 +507,7 @@ test.describe("with Apple login on", () => {
 
       // The authorization review keeps it; leaving the sign-in brings it back without a reload.
       await page.goto(authorizeUrl(APPLE_ORIGIN));
-      await expect(page.getByRole("heading", { name: "Sign in to Client" })).toBeVisible();
+      await expectAuthorizationReview(page, "client.example");
       await expectFooterBuiltByShown(page);
       await page.getByRole("button", { name: "Switch" }).click();
       await page.getByRole("button", { name: "Use other identity" }).click();

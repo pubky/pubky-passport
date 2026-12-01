@@ -67,6 +67,9 @@ const ENCRYPTION_WARNING =
   "Make sure you trust this service, browser, or device before authorizing with your pubky. Removing access later will not take back shared encryption keys. A shared key also covers content added later.";
 const TRUST_WARNING =
   "Make sure you trust this service, browser, or device before authorizing with your pubky.";
+/** Any sentence of the details' warning paragraph. */
+const ANY_WARNING =
+  /Make sure you trust|Removing access later|A shared key also covers|Authorizing proves you control/u;
 
 describe("AuthorizationReview encryption consent", () => {
   it("shows separate encryption switches for each requested scope and warns that keys stay shared", async () => {
@@ -76,7 +79,8 @@ describe("AuthorizationReview encryption consent", () => {
     expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
       "A service is requesting permission to read and edit your chat data, including private and encrypted data.",
     );
-    expect(screen.getByText(ENCRYPTION_WARNING)).toBeInTheDocument();
+    // The warning lives in the details; hidden, the sentence alone names the encrypted data.
+    expect(screen.queryByText(ANY_WARNING)).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 
     await showDetails(user);
@@ -129,16 +133,17 @@ describe("AuthorizationReview encryption consent", () => {
         .getByText("/pub/chat/")
         .closest("li"),
     ).toHaveTextContent("/pub/chat/: no access");
-    await user.click(screen.getByRole("button", { name: "Hide Details" }));
-    expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
-      "A service wants to verify your pubky identity.",
-    );
     expect(screen.queryByText(ENCRYPTION_WARNING)).not.toBeInTheDocument();
     expect(
       screen.getByText(
         `${TRUST_WARNING} Authorizing proves you control this pubky. It does not grant access to your data.`,
       ),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("id", "authorization-trust-warning");
+    await user.click(screen.getByRole("button", { name: "Hide Details" }));
+    expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
+      "A service wants to verify your pubky identity.",
+    );
+    expect(screen.queryByText(ANY_WARNING)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Authorize" }));
 
     expect(reviewProps.onAuthorize).toHaveBeenCalledWith(["/pub/chat/"]);
@@ -182,6 +187,7 @@ describe("AuthorizationReview encryption consent", () => {
     expect(screen.getByTestId("authorization-summary")).toHaveTextContent(
       "A service wants to verify your pubky identity.",
     );
+    expect(screen.queryByText(ANY_WARNING)).not.toBeInTheDocument();
     await showDetails(user);
     expect(screen.getByRole("region", { name: "Identity verification" })).toHaveTextContent(
       "Prove you control this pubky",
@@ -306,8 +312,10 @@ describe("AuthorizationReview details", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveAttribute("aria-controls", "authorization-request");
     expect(screen.queryByRole("region", { name: "Requested permissions" })).not.toBeInTheDocument();
-    // The trust warning shows with the details hidden too.
-    expect(screen.getByText(TRUST_WARNING)).toBeInTheDocument();
+    // The trust warning is part of the details, and nothing points at it while they are hidden.
+    expect(screen.queryByText(ANY_WARNING)).not.toBeInTheDocument();
+    expect(document.getElementById("authorization-trust-warning")).toBeNull();
+    expect(document.querySelector("[aria-describedby]")).toBeNull();
 
     await user.click(toggle);
 
@@ -320,6 +328,7 @@ describe("AuthorizationReview details", () => {
     await user.click(hide);
     expect(screen.getByTestId("authorization-summary")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Requested permissions" })).not.toBeInTheDocument();
+    expect(screen.queryByText(ANY_WARNING)).not.toBeInTheDocument();
   });
 
   it("lets the flow own the details state", async () => {
@@ -607,6 +616,136 @@ describe("AuthorizationReview identity actions", () => {
   });
 });
 
+describe("AuthorizationReview mini pubky card in the details", () => {
+  const GOOGLE_IDENTITY = {
+    publicIdentity: { publicKeyZ32: "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty" },
+    googleAccount: {
+      email: "satoshi@example.com",
+      googleSubject: "google-user",
+      name: "Satoshi Nakamoto",
+      pictureUrl: null,
+    },
+  };
+  const identityCard = () => screen.getByRole("region", { name: "Signing identity" });
+
+  it("shows the full card with Manage and Switch until the details open", async () => {
+    const user = userEvent.setup();
+    render(<AuthorizationReview {...identityActionProps()} identity={GOOGLE_IDENTITY} />);
+
+    expect(identityCard()).toHaveClass("rounded-2xl", "bg-card", "p-4");
+    expect(within(identityCard()).getByRole("button", { name: "Manage" })).toBeVisible();
+    expect(within(identityCard()).getByRole("button", { name: "Switch" })).toHaveTextContent(
+      "Switch",
+    );
+
+    await showDetails(user);
+    expect(identityCard()).not.toHaveClass("rounded-2xl");
+    expect(identityCard()).not.toHaveClass("p-4");
+    await user.click(screen.getByRole("button", { name: "Hide Details" }));
+    expect(within(identityCard()).getByRole("button", { name: "Manage" })).toBeVisible();
+  });
+
+  it("shows the avatar with its provider badge, the name and the short key on one pill", async () => {
+    const user = userEvent.setup();
+    render(<AuthorizationReview {...identityActionProps()} identity={GOOGLE_IDENTITY} />);
+    await showDetails(user);
+
+    const pill = identityCard().querySelector("div");
+    expect(pill).toHaveClass("h-10", "rounded-full", "bg-card");
+    expect(pill).toHaveTextContent("Satoshi Nakamoto");
+    expect(pill).toHaveTextContent("8um7...1dty");
+    expect(within(identityCard()).getByText("Satoshi Nakamoto")).toHaveClass("truncate");
+    // The Google "G" on the avatar, as on the full card.
+    expect(pill?.querySelector('svg path[fill="#4285F4"]')).not.toBeNull();
+    // The key icon in front of the short key.
+    expect(
+      within(identityCard())
+        .getByText("8um7...1dty")
+        .querySelector('svg[viewBox="0 0 21.5382 21.5382"]'),
+    ).not.toBeNull();
+  });
+
+  it("keeps Switch on the pill, by pointer and by keyboard, and leaves Manage out", async () => {
+    const user = userEvent.setup();
+    const reviewProps = identityActionProps();
+    render(<AuthorizationReview {...reviewProps} identity={GOOGLE_IDENTITY} />);
+    await showDetails(user);
+
+    expect(screen.queryByRole("button", { name: "Manage" })).not.toBeInTheDocument();
+    const switchButton = within(identityCard()).getByRole("button", { name: "Switch identity" });
+    // An icon alone: named after the screen it opens, apart from the folder switches beside it.
+    expect(switchButton).toHaveAttribute("aria-label", "Switch identity");
+    expect(switchButton).toHaveAttribute("title", "Switch identity");
+    expect(switchButton).toHaveTextContent("");
+    expect(screen.queryByRole("button", { name: "Switch" })).not.toBeInTheDocument();
+    expect(switchButton).toHaveAttribute("type", "button");
+    expect(switchButton).toBeEnabled();
+
+    await user.click(switchButton);
+    expect(reviewProps.onSwitch).toHaveBeenCalledTimes(1);
+
+    switchButton.focus();
+    expect(switchButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(reviewProps.onSwitch).toHaveBeenCalledTimes(3);
+    expect(reviewProps.onManage).not.toHaveBeenCalled();
+    expect(reviewProps.onAuthorize).not.toHaveBeenCalled();
+    expect(reviewProps.onCancel).not.toHaveBeenCalled();
+  });
+
+  it("reaches Switch with Tab right before Hide Details", async () => {
+    const user = userEvent.setup();
+    render(<AuthorizationReview {...identityActionProps()} identity={GOOGLE_IDENTITY} />);
+    await showDetails(user);
+
+    const switchButton = within(identityCard()).getByRole("button", { name: "Switch identity" });
+    switchButton.focus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Hide Details" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(switchButton).toHaveFocus();
+  });
+
+  it.each(["preparing", "granting", "completing"] as const)(
+    "locks Switch on the pill during %s",
+    async (phase) => {
+      const user = userEvent.setup();
+      const reviewProps = identityActionProps();
+      render(<AuthorizationReview {...reviewProps} identity={GOOGLE_IDENTITY} phase={phase} />);
+      await showDetails(user);
+
+      const switchButton = within(identityCard()).getByRole("button", { name: "Switch identity" });
+      expect(switchButton).toBeDisabled();
+      await user.click(switchButton);
+      expect(reviewProps.onSwitch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still offers Switch on the pill without a local identity", async () => {
+    const user = userEvent.setup();
+    const reviewProps = identityActionProps();
+    render(<AuthorizationReview {...reviewProps} identity={undefined} />);
+    await showDetails(user);
+
+    expect(identityCard()).toHaveTextContent("No local identity available");
+    expect(identityCard().querySelector("div")).toHaveClass("h-10", "rounded-full");
+    expect(screen.getByRole("button", { name: "Authorize" })).toBeDisabled();
+    await user.click(within(identityCard()).getByRole("button", { name: "Switch identity" }));
+    expect(reviewProps.onSwitch).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to Your Pubky and shows no badge for an identity without a provider", async () => {
+    const user = userEvent.setup();
+    render(<AuthorizationReview {...identityActionProps()} />);
+    await showDetails(user);
+
+    expect(identityCard()).toHaveTextContent("Your Pubky");
+    expect(identityCard()).toHaveTextContent("iden...-key");
+    expect(identityCard().querySelector('svg path[fill="#4285F4"]')).toBeNull();
+  });
+});
+
 describe("AuthorizationReview with an expected signer (spk)", () => {
   const EXPECTED = "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty";
   const named = (
@@ -638,15 +777,104 @@ describe("AuthorizationReview with an expected signer (spk)", () => {
     const reviewProps = named({ publicIdentity: { publicKeyZ32: EXPECTED } }, "Chat");
     render(<AuthorizationReview {...reviewProps} />);
 
-    expect(screen.getByText("Chat asked to sign in as Alice (8um7...1dty)")).toBeInTheDocument();
+    // The notice names the callback domain, never the name the app gave itself (`x-source`).
+    expect(
+      screen.getByText("chat.example asked to sign in as Alice (8um7...1dty)"),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Chat");
     expect(
       screen.getByText(
         "The app chose this pubky. To use a different one, start a new sign-in from the app.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Switch" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Switch/u })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Authorize" }));
     expect(reviewProps.onAuthorize).toHaveBeenCalledExactlyOnceWith([]);
+  });
+
+  it("marks the notice to wrap a long callback host anywhere", () => {
+    const host = "an-extremely-long-callback-host-that-cannot-fit-on-one-line.requesting.example";
+    const reviewProps = named({ publicIdentity: { publicKeyZ32: EXPECTED } });
+    render(
+      <AuthorizationReview
+        {...reviewProps}
+        review={{ ...reviewProps.review, callbackHost: host }}
+      />,
+    );
+
+    expect(screen.getByText(`${host} asked to sign in as Alice (8um7...1dty)`)).toHaveClass(
+      "wrap-anywhere",
+    );
+  });
+
+  it("names the pubky alone when it has no profile name", () => {
+    const reviewProps = named({ publicIdentity: { publicKeyZ32: EXPECTED } }, "Chat");
+    render(
+      <AuthorizationReview
+        {...reviewProps}
+        identity={{ publicIdentity: { publicKeyZ32: EXPECTED } }}
+      />,
+    );
+
+    expect(screen.getByText("chat.example asked to sign in as 8um7...1dty")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Chat");
+  });
+
+  it("says An app in the notice for a request without a return link, x-source or not", () => {
+    const reviewProps = named({ publicIdentity: { publicKeyZ32: EXPECTED } }, "Chat");
+    render(
+      <AuthorizationReview
+        {...reviewProps}
+        review={{
+          authenticationMethod: "grant",
+          capabilities: [],
+          expectedSigner: EXPECTED,
+          requesterName: "Chat",
+        }}
+      />,
+    );
+
+    expect(screen.getByText("An app asked to sign in as Alice (8um7...1dty)")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Chat");
+  });
+
+  it("keeps the pinned pubky on the mini card with no Switch and no Manage", async () => {
+    const user = userEvent.setup();
+    const reviewProps = named({ publicIdentity: { publicKeyZ32: EXPECTED } });
+    render(<AuthorizationReview {...reviewProps} />);
+    await showDetails(user);
+
+    const card = screen.getByRole("region", { name: "Signing identity" });
+    expect(card).toHaveTextContent("Alice");
+    expect(card).toHaveTextContent("8um7...1dty");
+    expect(card.querySelector('svg path[fill="#4285F4"]')).not.toBeNull();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Switch/u })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage" })).not.toBeInTheDocument();
+    // The notice stays above the details.
+    expect(
+      screen.getByText("chat.example asked to sign in as Alice (8um7...1dty)"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Authorize" }));
+    expect(reviewProps.onAuthorize).toHaveBeenCalledExactlyOnceWith([]);
+  });
+
+  it("offers Switch on the mini card when the requested pubky is not in this Passport", async () => {
+    const user = userEvent.setup();
+    const reviewProps = named(IDENTITY);
+    render(<AuthorizationReview {...reviewProps} />);
+    await showDetails(user);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This request is for 8um7...1dty, which isn't in this Passport.",
+    );
+    expect(screen.getByRole("button", { name: "Authorize" })).toBeDisabled();
+    await user.click(
+      within(screen.getByRole("region", { name: "Signing identity" })).getByRole("button", {
+        name: "Switch identity",
+      }),
+    );
+    expect(reviewProps.onSwitch).toHaveBeenCalledOnce();
   });
 
   it("refuses before approval when the identity is another pubky", async () => {
@@ -671,5 +899,65 @@ describe("AuthorizationReview with an expected signer (spk)", () => {
     expect(screen.queryByText(/asked to sign in as/u)).not.toBeInTheDocument();
     expect(screen.queryByText(/This request is for/u)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Switch" })).toBeInTheDocument();
+  });
+});
+
+describe("AuthorizationReview requester", () => {
+  const withSource = (requesterName: string, callbackHost?: string) => {
+    const base = props([CHAT]);
+    return {
+      ...base,
+      review: {
+        authenticationMethod: "grant" as const,
+        capabilities: base.review.capabilities,
+        requesterName,
+        ...(callbackHost ? { callbackHost } : {}),
+      },
+    };
+  };
+
+  it("has no Sign in to heading; the page heading names no requester", async () => {
+    const user = userEvent.setup();
+    render(<AuthorizationReview {...props([CHAT])} />);
+
+    const headings = () => screen.getAllByRole("heading").map((heading) => heading.textContent);
+    expect(headings()).toEqual(["Authorization request", "Signing identity"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveClass("sr-only");
+    expect(document.body).not.toHaveTextContent(/Sign in to/u);
+    expect(document.body).not.toHaveTextContent("chat.example");
+
+    await showDetails(user);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Authorization request");
+    expect(document.body).not.toHaveTextContent(/Sign in to/u);
+  });
+
+  it.each([
+    ["an ordinary name", "Client Name 4711", "client.example"],
+    ["a spoofed name with a callback on another domain", "Pubky App", "evil.example"],
+    ["a name that looks like a trusted domain", "pubky.app", "evil.example"],
+    ["a name on a request without a return link", "Pubky App", undefined],
+  ])("never shows x-source: %s", async (_case, source, callbackHost) => {
+    const user = userEvent.setup();
+    const rendered = render(<AuthorizationReview {...withSource(source, callbackHost)} />);
+    const shown = () =>
+      [
+        document.body.textContent,
+        ...[...document.body.querySelectorAll("*")].flatMap((element) =>
+          [...element.attributes].map((attribute) => attribute.value),
+        ),
+      ].join("\n");
+
+    expect(shown()).not.toContain(source);
+    await showDetails(user);
+    expect(shown()).not.toContain(source);
+    await user.click(screen.getByRole("button", { name: "Hide Details" }));
+
+    for (const phase of ["preparing", "granting", "completing"] as const) {
+      rendered.rerender(
+        <AuthorizationReview {...withSource(source, callbackHost)} phase={phase} />,
+      );
+      expect(shown()).not.toContain(source);
+    }
   });
 });

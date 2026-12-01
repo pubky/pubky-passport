@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   scopeCoversPath,
@@ -24,9 +24,9 @@ import { IdentitySummary } from "@/client/ui/shared/identitySummary";
 import { PassportNavigation } from "@/client/ui/shared/passportNavigation";
 import { PassportScreen } from "@/client/ui/shared/passportScreen";
 import { Button } from "@/client/ui/shared/primitives/button";
-import { DisplayHeading } from "@/client/ui/shared/primitives/typography";
 import { AuthorizationSummary } from "./authorizationSummary";
 import { EncryptedDataCard } from "./encryptedDataCard";
+import { MiniPubkyCard } from "./miniPubkyCard";
 import { CapabilityCard, IdentityVerificationCard } from "./requestCards";
 
 function AuthorizationReview({
@@ -84,14 +84,14 @@ function AuthorizationReview({
   ) : identity?.appleAccount ? (
     <AppleLogo />
   ) : undefined;
-  const requester = review.requesterName ?? review.callbackHost ?? "this service";
   // `spk`: the app chose the pubky. Approval uses that pubky or nothing, and the SDK signer
   // refuses any other key.
   const expectedSigner = review.expectedSigner;
   const isExpectedIdentity =
     expectedSigner !== undefined && identity?.publicIdentity.publicKeyZ32 === expectedSigner;
   const canAuthorize = identity !== undefined && (!expectedSigner || isExpectedIdentity);
-  const appName = review.requesterName ?? review.callbackHost ?? "This app";
+  // Only the callback domain names the app: `x-source` is the app's own claim and is never shown.
+  const appName = review.callbackHost ?? "An app";
   const grantsData = approvedCapabilities.some(
     (capability) => capability.read || capability.write || capability.encrypt,
   );
@@ -115,15 +115,11 @@ function AuthorizationReview({
   return (
     <PassportScreen>
       <div className="flex flex-1 flex-col gap-6">
-        <DisplayHeading
-          accent={<FittedRequester>{requester}</FittedRequester>}
-          aria-label={`Sign in to ${requester}`}
-        >
-          Sign in to
-        </DisplayHeading>
+        {/* `m-0!`: sr-only's -1px margin would put the heading outside the column. */}
+        <h1 className="sr-only m-0!">Authorization request</h1>
         {expectedSigner && isExpectedIdentity ? (
           <div className="flex flex-col gap-1 rounded-2xl border border-brand/30 bg-brand/10 p-4 text-sm leading-5">
-            <strong className="font-bold text-foreground">
+            <strong className="font-bold text-foreground wrap-anywhere">
               {profile.name
                 ? `${appName} asked to sign in as ${profile.name} (${shortPublicKey(expectedSigner)})`
                 : `${appName} asked to sign in as ${shortPublicKey(expectedSigner)}`}
@@ -172,61 +168,79 @@ function AuthorizationReview({
               </p>
             </div>
           ) : (
-            <div className="flex flex-col gap-4">
-              <AuthorizationSummary capabilities={approvedCapabilities} />
-              <p className={WARNING_CLASS_NAME}>{trustWarning}</p>
-            </div>
+            <AuthorizationSummary capabilities={approvedCapabilities} />
           )}
           <section
             aria-labelledby="authorization-identity-heading"
-            className="flex flex-col gap-3 rounded-2xl bg-card p-4"
+            className={detailsShown ? undefined : "flex flex-col gap-3 rounded-2xl bg-card p-4"}
           >
-            <h2 className="sr-only" id="authorization-identity-heading">
+            <h2 className="sr-only m-0!" id="authorization-identity-heading">
               Signing identity
             </h2>
-            <div className="flex min-h-10 items-center gap-2">
-              {identity ? (
-                <IdentitySummary
-                  avatarSrc={profile.pictureUrl ?? undefined}
-                  badge={providerBadge}
-                  detail={shortPublicKey(identity.publicIdentity.publicKeyZ32)}
-                  detailClassName="uppercase"
-                  name={identityName}
-                />
-              ) : (
-                <span className="min-w-0 flex-1 text-sm font-medium text-muted-foreground">
-                  No local identity available
-                </span>
-              )}
-            </div>
-            <div
-              className={isExpectedIdentity ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2"}
-            >
-              <Button
-                className="min-w-0"
-                disabled={busy || !identity}
-                onClick={onManage}
-                size="sm"
-                type="button"
-                variant="secondary"
-              >
-                <SettingsIcon />
-                Manage
-              </Button>
-              {isExpectedIdentity ? null : (
-                <Button
-                  className="min-w-0"
-                  disabled={busy}
-                  onClick={onSwitch}
-                  size="sm"
-                  type="button"
-                  variant="secondary"
+            {detailsShown ? (
+              <MiniPubkyCard
+                identity={
+                  identity
+                    ? {
+                        avatarSrc: profile.pictureUrl ?? undefined,
+                        badge: providerBadge,
+                        name: identityName,
+                        publicKey: shortPublicKey(identity.publicIdentity.publicKeyZ32),
+                      }
+                    : undefined
+                }
+                onSwitch={isExpectedIdentity ? undefined : onSwitch}
+                switchDisabled={busy}
+              />
+            ) : (
+              <>
+                <div className="flex min-h-10 items-center gap-2">
+                  {identity ? (
+                    <IdentitySummary
+                      avatarSrc={profile.pictureUrl ?? undefined}
+                      badge={providerBadge}
+                      detail={shortPublicKey(identity.publicIdentity.publicKeyZ32)}
+                      detailClassName="uppercase"
+                      name={identityName}
+                    />
+                  ) : (
+                    <span className="min-w-0 flex-1 text-sm font-medium text-muted-foreground">
+                      No local identity available
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={
+                    isExpectedIdentity ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2"
+                  }
                 >
-                  <SquareUserRoundIcon />
-                  Switch
-                </Button>
-              )}
-            </div>
+                  <Button
+                    className="min-w-0"
+                    disabled={busy || !identity}
+                    onClick={onManage}
+                    size="sm"
+                    type="button"
+                    variant="secondary"
+                  >
+                    <SettingsIcon />
+                    Manage
+                  </Button>
+                  {isExpectedIdentity ? null : (
+                    <Button
+                      className="min-w-0"
+                      disabled={busy}
+                      onClick={onSwitch}
+                      size="sm"
+                      type="button"
+                      variant="secondary"
+                    >
+                      <SquareUserRoundIcon />
+                      Switch
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
           </section>
         </div>
         {phase === "granting" ? (
@@ -293,56 +307,6 @@ const TRUST_WARNING =
 const ENCRYPTION_WARNING =
   "Removing access later will not take back shared encryption keys. A shared key also covers content added later.";
 const WARNING_CLASS_NAME = "text-sm font-medium leading-5 text-muted-foreground opacity-80";
-
-const MINIMUM_REQUESTER_FONT_SIZE_PX = 32;
-
-function FittedRequester({ children }: { children: string }) {
-  const requesterRef = useRef<HTMLElement>(null);
-
-  useLayoutEffect(() => {
-    const requester = requesterRef.current;
-    const container = requester?.parentElement ?? null;
-    if (!requester || !container) return;
-
-    const fit = () => {
-      requester.style.removeProperty("font-size");
-      requester.style.whiteSpace = "nowrap";
-
-      const availableWidth = container.clientWidth;
-      // With wrapping off, `scrollWidth` is the single-line text width.
-      const requiredWidth = requester.scrollWidth;
-      if (availableWidth <= 0 || requiredWidth <= availableWidth) return;
-
-      const baseFontSize = Number.parseFloat(window.getComputedStyle(requester).fontSize);
-      if (!Number.isFinite(baseFontSize)) return;
-
-      const fittedFontSize = (baseFontSize * availableWidth) / requiredWidth;
-      requester.style.fontSize = `${Math.max(MINIMUM_REQUESTER_FONT_SIZE_PX, fittedFontSize)}px`;
-      if (fittedFontSize < MINIMUM_REQUESTER_FONT_SIZE_PX) requester.style.whiteSpace = "normal";
-    };
-
-    fit();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
-    resizeObserver?.observe(container);
-    let active = true;
-    void document.fonts?.ready.then(() => {
-      if (active) fit();
-    });
-
-    return () => {
-      active = false;
-      resizeObserver?.disconnect();
-    };
-  }, [children]);
-
-  return (
-    <bdi className="block break-words" ref={requesterRef}>
-      {children}
-    </bdi>
-  );
-}
 
 function authorizationButtonLabel(
   phase: "review" | "preparing" | "granting" | "completing",

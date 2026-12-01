@@ -25,7 +25,9 @@ type AuthorizationCapability = Readonly<{
 export type AuthorizationRequestReview = Readonly<{
   authenticationMethod: PubkyAuthenticationMethod;
   capabilities: readonly AuthorizationCapability[];
+  /** `x-source`: a name the app chose for itself. Validated, unverified, and never displayed. */
   requesterName?: string;
+  /** Host of the validated return link: the only requester name Passport shows. */
   callbackHost?: string;
   /** z-base-32 pubky the app requires for this sign-in (`spk`); approval with any other fails. */
   expectedSigner?: string;

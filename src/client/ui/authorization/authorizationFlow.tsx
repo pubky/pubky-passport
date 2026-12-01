@@ -95,9 +95,7 @@ function AuthorizationFlow() {
     case "completing":
       return (
         <>
-          {authorization.review.callbackHost ? (
-            <SignInBand requester={authorization.review.callbackHost} />
-          ) : null}
+          <SignInBand requester={authorization.review.callbackHost} />
           <AuthorizationWithIdentity
             authorization={authorization}
             onApprove={setApproval}
@@ -388,11 +386,7 @@ function AuthorizationTerminal({
       >
         Authorization
       </DisplayHeading>
-      <LeadText>
-        {approved
-          ? "You can return to the app or device where you started."
-          : "No authorization was granted."}
-      </LeadText>
+      {approved ? null : <LeadText>No authorization was granted.</LeadText>}
       {approved && approval ? (
         <AuthorizationSummary capabilities={approval.capabilities} granted />
       ) : null}

@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import {
+  everythingShown,
+  expectAuthorizationReview,
+  expectWholeRequesterInBand,
+} from "./support/authorizationReview";
+
 const SENSITIVE_SECRET = "kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8";
 const RELAY_ORIGIN = "https://relay.client.example";
 const RELAY_PATH_CANARY = "private-inbox";
@@ -82,33 +88,219 @@ test("shows identity setup context as the designed full-width accent band", asyn
   }
 });
 
-test("falls back to the callback domain when x-source is absent", async ({ page }) => {
-  await installLocalIdentityFixture(page);
-  await page.goto(authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", null)));
-
-  await expect(page.getByRole("heading", { name: "Sign in to client.example" })).toBeVisible();
-  await expect(page.getByLabel("Signing in to client.example")).toBeVisible();
-});
-
-test("keeps a long requester name inside the viewport on desktop breakpoints", async ({ page }) => {
-  const source = "Extraordinarily Long Requester Application Name For Layout Testing GmbH & Co. KG";
-  await installLocalIdentityFixture(page);
-  for (const viewport of [
-    { width: 768, height: 1024 },
-    { width: 1280, height: 800 },
-  ]) {
-    await page.setViewportSize(viewport);
+for (const source of [null, SOURCE_NAME]) {
+  test(`names the callback domain in the band ${source ? "with" : "without"} x-source`, async ({
+    page,
+  }) => {
+    await installLocalIdentityFixture(page);
     await page.goto(
       authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", source)),
     );
 
-    await expect(page.getByRole("heading", { name: `Sign in to ${source}` })).toBeVisible();
-    await page.evaluate(async () => document.fonts.ready);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      viewport.width,
+    await expectAuthorizationReview(page, "client.example");
+    // The band is the only line that names the requester.
+    expect((await page.locator("body").innerText()).match(/client\.example/gu)).toHaveLength(1);
+    await page.getByRole("button", { name: "Show Details", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Requested permissions" })).toBeVisible();
+    expect((await page.locator("body").innerText()).match(/client\.example/gu)).toHaveLength(1);
+  });
+}
+
+for (const spoof of [
+  { case: "an ordinary name", source: SOURCE_NAME, callback: "client.example" },
+  { case: "a trusted app's name", source: "Pubky App", callback: "evil.example" },
+  { case: "a trusted app's domain", source: "pubky.app", callback: "evil.example" },
+]) {
+  test(`never shows x-source, only the domain of the return link: ${spoof.case}`, async ({
+    page,
+  }) => {
+    await installLocalIdentityFixture(page);
+    await page.goto(
+      authorizationUrl(
+        authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", spoof.source, spoof.callback),
+      ),
     );
-  }
+
+    await expectAuthorizationReview(page, spoof.callback);
+    expect(await everythingShown(page)).not.toContain(spoof.source);
+
+    await page.getByRole("button", { name: "Show Details", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Requested permissions" })).toBeVisible();
+    await expectAuthorizationReview(page, spoof.callback);
+    expect(await everythingShown(page)).not.toContain(spoof.source);
+
+    await page.getByRole("button", { name: "Switch identity", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch identity." })).toBeVisible();
+    await expect(page.getByLabel(`Signing in to ${spoof.callback}`)).toBeVisible();
+    expect(await everythingShown(page)).not.toContain(spoof.source);
+  });
+}
+
+for (const source of [null, "Pubky App"]) {
+  test(`a request without a return link says an app${source ? ", never its x-source name" : ""}`, async ({
+    page,
+  }) => {
+    await installLocalIdentityFixture(page);
+    await page.goto(
+      authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", source, null)),
+    );
+
+    await expectAuthorizationReview(page, null);
+    const band = page.getByLabel("Signing in to an app");
+    expectWithinOnePixel((await band.boundingBox())?.height ?? -1, 34);
+    await expect(page.getByTestId("authorization-summary")).toHaveText(
+      "A service is requesting permission to read and edit your example.app data.",
+    );
+    if (source) expect(await everythingShown(page)).not.toContain(source);
+    await page.getByRole("button", { name: "Show Details", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Requested permissions" })).toBeVisible();
+    await expectAuthorizationReview(page, null);
+    if (source) expect(await everythingShown(page)).not.toContain(source);
+    await page.getByRole("button", { name: "Switch identity", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch identity." })).toBeVisible();
+    await expect(band).toBeVisible();
+    if (source) expect(await everythingShown(page)).not.toContain(source);
+  });
+}
+
+/** Long callback hosts, each with the narrowest tested width at which it fits on one line. */
+const LONG_HOSTS = [
+  {
+    host: "an-extraordinarily-long-requester-subdomain-for-layout-testing.accounts.client.example",
+    oneLineFrom: 768,
+  },
+  // A trusted name in front of someone else's domain: the end must be in view.
+  { host: "pubky.app.signin-session-verify-0123456789.accounts.evil.example", oneLineFrom: 768 },
+  // A trusted name at the end of someone else's label: the front must be in view.
+  { host: "secure-signin-session-verify-0123456789-pubky.app", oneLineFrom: 768 },
+  // One 63-character label of wide letters: no hyphen to wrap at.
+  { host: `${"w".repeat(63)}.client.example`, oneLineFrom: 1280 },
+  // Punycode stays punycode.
+  {
+    host: "xn--80ak6aa92e.xn--80ak6aa92e.xn--80ak6aa92e.xn--80ak6aa92e.example",
+    oneLineFrom: 768,
+  },
+  // A trailing dot and a port.
+  {
+    host: "an-extraordinarily-long-requester-subdomain-for-layout-testing.client.example.:8443",
+    oneLineFrom: 768,
+  },
+  { host: "[2001:db8:85a3:8d3:1319:8a2e:370:7348]:8443", oneLineFrom: 768 },
+  // As long as a host name can be: it wraps in a wide tab too.
+  {
+    host: `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(53)}.example`,
+    oneLineFrom: Infinity,
+  },
+  { host: "client.example", oneLineFrom: 0 },
+];
+
+for (const viewport of [
+  { width: 320, height: 640 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+]) {
+  test(`${viewport.width}px: the band shows a long callback domain whole, wrapped, and never a long x-source`, async ({
+    page,
+  }) => {
+    const source =
+      "Extraordinarily Long Requester Application Name For Layout Testing GmbH & Co. KG";
+    await page.setViewportSize(viewport);
+    await installLocalIdentityFixture(page);
+    for (const { host, oneLineFrom } of LONG_HOSTS) {
+      await page.goto("/");
+      await page.goto(
+        authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", source, host)),
+      );
+
+      await expectAuthorizationReview(page, host);
+      expect(await everythingShown(page)).not.toContain(source);
+      const band = page.getByLabel(`Signing in to ${host}`);
+      expectWithinOnePixel((await band.boundingBox())?.width ?? -1, viewport.width);
+      const { lines } = await expectWholeRequesterInBand(page, host);
+      if (viewport.width >= oneLineFrom) {
+        // A short host at every width, a long one in a wide tab: one line, the designed 34px.
+        expect(lines).toBe(1);
+        expectWithinOnePixel((await band.boundingBox())?.height ?? -1, 34);
+      } else {
+        expect(lines).toBeGreaterThan(1);
+      }
+      expect(await band.locator("[title]").count()).toBe(0);
+    }
+  });
+}
+
+test("the page follows the band as it wraps and unwraps, on setup and on the review", async ({
+  page,
+}) => {
+  const host =
+    "an-extraordinarily-long-requester-subdomain-for-layout-testing.accounts.client.example";
+  const request = authorizationUrl(
+    authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", null, host),
+  );
+
+  // First visit, no pubky yet: the setup screen under a wrapped band.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(request);
+  await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+  expect((await expectWholeRequesterInBand(page, host)).lines).toBeGreaterThan(1);
+
+  await installLocalIdentityFixture(page);
+  await page.goto("/");
+  await page.goto(request);
+  await expectAuthorizationReview(page, host);
+  expect((await expectWholeRequesterInBand(page, host)).lines).toBeGreaterThan(1);
+  const wrappedLogoTop = (await page.getByRole("img", { name: "Pubky", exact: true }).boundingBox())
+    ?.y;
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect((await expectWholeRequesterInBand(page, host)).lines).toBe(1);
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect((await expectWholeRequesterInBand(page, host)).lines).toBeGreaterThan(1);
+  expect((await page.getByRole("img", { name: "Pubky", exact: true }).boundingBox())?.y).toBe(
+    wrappedLogoTop,
+  );
+
+  // Details open, then the identity choice: the band and the page under it stay in step.
+  await page.getByRole("button", { name: "Show Details", exact: true }).click();
+  expect((await expectWholeRequesterInBand(page, host)).lines).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "Switch identity", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Switch identity." })).toBeVisible();
+  expect((await expectWholeRequesterInBand(page, host)).lines).toBeGreaterThan(1);
 });
+
+// Someone else's host that ends in a trusted name: behind subdomains, which cost nothing, and as
+// one long name of its own.
+for (const host of [
+  "account-signin-session-verify-0123456789-0123456789.x-pubky.app",
+  "account-signin-session-verify-0123456789-0123456789-pubky.app",
+]) {
+  test(`no window width leaves the end of ${host} alone on the last line`, async ({ page }) => {
+    await page.setViewportSize({ width: 280, height: 700 });
+    await installLocalIdentityFixture(page);
+    await page.goto(
+      authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`, "cookie", null, host)),
+    );
+    await expectAuthorizationReview(page, host);
+    await expect(page.getByLabel(`Signing in to ${host}`).locator("bdi > span")).toHaveText(
+      host.slice(-24),
+    );
+
+    // Each width puts the end of the line somewhere else in the host.
+    let movedDown = 0;
+    for (let width = 280; width <= 440; width += 5) {
+      await page.setViewportSize({ width, height: 700 });
+      const shown = await expectWholeRequesterInBand(page, host);
+      expect(shown.lines, `at ${width}px`).toBeGreaterThan(1);
+      expect(shown.endLines, `at ${width}px`).toBe(1);
+      expect(shown.lastLineLength, `at ${width}px`).toBeGreaterThanOrEqual(24);
+      if (shown.endStartsLine) movedDown += 1;
+    }
+    // At some widths the line ended inside the host's end, and the end moved down whole.
+    expect(movedDown).toBeGreaterThan(0);
+  });
+}
 
 test("scrubs a valid request and renders only safe review data", async ({ page, request }) => {
   const url = authorizationUrl(
@@ -140,8 +332,8 @@ test("scrubs a valid request and renders only safe review data", async ({ page, 
   expect(policy).not.toContain(SENSITIVE_SECRET);
 
   await expect(page).toHaveURL(/\/authorize$/u);
-  await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
-  await expect(page.getByLabel("Signing in to client.example")).toBeVisible();
+  await expectAuthorizationReview(page, "client.example");
+  expect(await everythingShown(page)).not.toContain(SOURCE_NAME);
   await expect(page.getByTestId("authorization-summary")).toHaveText(
     "A service is requesting permission to read and edit your example.app data.",
   );
@@ -210,7 +402,7 @@ test("reviews and scrubs a v0.10 grant authorization request", async ({ page }) 
 
   expect(response?.ok()).toBe(true);
   await expect(page).toHaveURL(/\/authorize$/u);
-  await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+  await expectAuthorizationReview(page, "client.example");
   expect(await page.locator("main").innerHTML()).not.toContain(GRANT_CLIENT_PUBLIC_KEY);
   expect(await page.evaluate(() => window.location.search)).toBe("");
   expect(await page.evaluate(() => window.location.hash)).toBe("");
@@ -318,7 +510,7 @@ test("manual entry reloads into fragment-backed capability review", async ({ pag
     .fill(authorizationRequest(`${RELAY_ORIGIN}/inbox`));
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+  await expectAuthorizationReview(page, "client.example");
   await expect(page).toHaveURL(/\/authorize$/u);
   expect(await page.evaluate(() => window.location.hash)).toBe("");
 });
@@ -331,7 +523,7 @@ test("authorization keeps its mobile card and paired actions in wide tabs", asyn
   ]) {
     await page.setViewportSize(viewport);
     await page.goto(authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`)));
-    await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+    await expectAuthorizationReview(page, "client.example");
     const boxes = await Promise.all(
       ["Manage", "Switch", "Show Details", "Cancel", "Authorize"].map((name) =>
         page.getByRole("button", { name, exact: true }).boundingBox(),
@@ -386,15 +578,37 @@ test("authorization leaves popup and tab sizing to the browser", async ({ page, 
 test("Manage and Backup return to the original authorization request", async ({ page }) => {
   await installLocalIdentityFixture(page);
   await page.goto(authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`)));
-  await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+  await expectAuthorizationReview(page, "client.example");
+  // Manage sits on the full card; the details show the mini card, which only switches.
   await page.getByRole("button", { name: "Show Details", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Manage", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Hide Details", exact: true }).click();
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Manage identity." })).toBeVisible();
   await page.getByRole("button", { name: "Backup", exact: true }).click();
   await expect(page.getByLabel("Enter strong password")).toBeVisible();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByRole("heading", { name: `Sign in to ${SOURCE_NAME}` })).toBeVisible();
+  await expectAuthorizationReview(page, "client.example");
+  await expect(page.getByRole("button", { name: "Show Details", exact: true })).toBeVisible();
+  await expect(page.getByTestId("authorization-summary")).toHaveText(
+    "A service is requesting permission to read and edit your example.app data.",
+  );
+  await expect(page.getByRole("button", { name: "Authorize", exact: true })).toBeEnabled();
+  await expect(page).toHaveURL(/\/authorize$/u);
+});
+
+test("Switch from the details returns to the original request with the details still open", async ({
+  page,
+}) => {
+  await installLocalIdentityFixture(page);
+  await page.goto(authorizationUrl(authorizationRequest(`${RELAY_ORIGIN}/inbox`)));
+  await expectAuthorizationReview(page, "client.example");
+  await page.getByRole("button", { name: "Show Details", exact: true }).click();
+  await page.getByRole("button", { name: "Switch identity", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Switch identity." })).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expectAuthorizationReview(page, "client.example");
   // The details the user opened are still open.
   await expect(page.getByRole("button", { name: "Hide Details", exact: true })).toBeVisible();
   await expect(page.getByText("/pub/example.app/", { exact: true })).toBeVisible();
@@ -498,10 +712,12 @@ test("uses the cancel callback for direct navigation without an opener", async (
   await expect(page.getByRole("heading", { name: "Returned to app" })).toBeVisible();
 });
 
+/** `callbackHost: null` builds a request without a return link. */
 function authorizationRequest(
   relay: string,
   authenticationMethod: "cookie" | "grant" = "cookie",
   source: string | null = SOURCE_NAME,
+  callbackHost: string | null = "client.example",
 ): string {
   const request = new URL(
     `pubkyauth://${authenticationMethod === "grant" ? "signin_grant" : "signin"}`,
@@ -513,18 +729,14 @@ function authorizationRequest(
     request.searchParams.set("cid", GRANT_CLIENT_ID);
     request.searchParams.set("cpk", GRANT_CLIENT_PUBLIC_KEY);
   }
-  request.searchParams.set(
-    "x-success",
-    `https://client.example/authorization-success?${CALLBACK_QUERY_CANARY}`,
-  );
-  request.searchParams.set(
-    "x-error",
-    `https://client.example/authorization-error?${CALLBACK_QUERY_CANARY}`,
-  );
-  request.searchParams.set(
-    "x-cancel",
-    `https://client.example/authorization-cancel?${CALLBACK_QUERY_CANARY}`,
-  );
+  if (callbackHost !== null) {
+    for (const outcome of ["success", "error", "cancel"]) {
+      request.searchParams.set(
+        `x-${outcome}`,
+        `https://${callbackHost}/authorization-${outcome}?${CALLBACK_QUERY_CANARY}`,
+      );
+    }
+  }
   return source === null ? request.href : `${request.href}&x-source=${encodeURIComponent(source)}`;
 }
 
