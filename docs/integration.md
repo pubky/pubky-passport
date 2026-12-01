@@ -363,8 +363,10 @@ A `success` message means the approval reached the relay; keep waiting for the S
 
 - Build the Passport URL as `/authorize#d=${encodeURIComponent(flow.authorizationUrl)}`. Passport
   rejects requests that carry a query string.
-- Set `xSource` to a short display name of at most 128 characters. Passport shows the callback
-  host separately because `xSource` is not a verified identity.
+- `xSource` is optional: a short name of at most 128 characters. Passport validates it and never
+  displays it, because `xSource` is not a verified identity. The review names the host of your
+  return link (`xSuccess`, `xError` or `xCancel`) instead; a request without a return link shows
+  "Signing in to an app".
 - Open the popup without `noopener` or `noreferrer`, otherwise Passport cannot message your page.
 - `Cross-Origin-Opener-Policy: same-origin` on your page severs the popup: `window.opener` becomes
   `null` in Passport and your `popup` reference reports `closed`. Use `same-origin-allow-popups`
@@ -392,7 +394,8 @@ Open Passport with `popup` and no explicit width or height to use the browser’
 size. Passport does not resize its window. Opening apps may choose their own dimensions;
 authorization review adapts to the available viewport.
 
-The signing identity card offers **Manage** and **Switch**. Manage opens identity details and
+The signing identity card offers **Manage** and **Switch**; with the details shown it becomes a
+slim card that offers Switch only. Manage opens identity details and
 Backup, Keychain, Log out, and Detach (from Google or Apple) actions inside the pending authorization.
 Back returns to the original review with its encryption choices preserved, without approving the app. Logging out removes the local
 identity and returns to identity selection or setup. Switch lists the identities in this browser

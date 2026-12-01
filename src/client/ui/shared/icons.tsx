@@ -371,6 +371,73 @@ function XIcon(props: IconProps) {
   );
 }
 
+/** A 24px Lucide outline drawn at 16px, the stroke matching the other 16px glyphs. */
+function LucideGlyph({ children, ...props }: IconProps & { children: ReactNode }) {
+  return (
+    <Glyph height={16} viewBox="0 0 24 24" width={16} {...props}>
+      <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2">
+        {children}
+      </g>
+    </Glyph>
+  );
+}
+
+function EyeIcon(props: IconProps) {
+  return (
+    <LucideGlyph {...props}>
+      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+      <circle cx="12" cy="12" r="3" />
+    </LucideGlyph>
+  );
+}
+
+function EyeOffIcon(props: IconProps) {
+  return (
+    <LucideGlyph {...props}>
+      <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+      <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+      <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+      <path d="m2 2 20 20" />
+    </LucideGlyph>
+  );
+}
+
+function ListIcon(props: IconProps) {
+  return (
+    <LucideGlyph {...props}>
+      <path d="M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13" />
+    </LucideGlyph>
+  );
+}
+
+function LockIcon(props: IconProps) {
+  return (
+    <LucideGlyph {...props}>
+      <rect height="11" rx="2" ry="2" width="18" x="3" y="11" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </LucideGlyph>
+  );
+}
+
+function PencilIcon(props: IconProps) {
+  return (
+    <LucideGlyph {...props}>
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      <path d="m15 5 4 4" />
+    </LucideGlyph>
+  );
+}
+
+function UserCheckIcon(props: IconProps) {
+  return (
+    <LucideGlyph {...props}>
+      <path d="m16 11 2 2 4-4" />
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+    </LucideGlyph>
+  );
+}
+
 export {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -382,17 +449,23 @@ export {
   CopyIcon,
   DownloadRecoveryFileIcon,
   DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
   FolderIcon,
   KeyRoundIcon,
   LinkIcon,
   LinkOffIcon,
+  ListIcon,
+  LockIcon,
   LogInIcon,
   LogOutIcon,
+  PencilIcon,
   RotateCcwIcon,
   ScanIcon,
   SettingsIcon,
   SquareUserRoundIcon,
   TrashIcon,
+  UserCheckIcon,
   UserRoundPlusIcon,
   XIcon,
 };

@@ -6,10 +6,15 @@ import { useState } from "react";
 import { preload } from "react-dom";
 
 import type { PassportAuthorizationViewState } from "@/client/logic/authorization/flow/PassportAuthorizationController";
-import type {
-  LocalIdentityCatalog,
-  IdentityProviderAccount,
-  LocalIdentityMetadata,
+import {
+  type ConsentCapability,
+  withDeclinedEncryption,
+} from "@/client/logic/authorization/request/capabilityConsent";
+import {
+  identityProfile,
+  type LocalIdentityCatalog,
+  type IdentityProviderAccount,
+  type LocalIdentityMetadata,
 } from "@/client/logic/local-identity/localIdentityModels";
 import { IdentityManagement } from "@/client/ui/identity-dashboard/management/identityManagement";
 import { AttachProviderFlow } from "@/client/ui/identity-dashboard/management/attach-provider/attachProviderFlow";
@@ -28,11 +33,13 @@ import { BackButton } from "@/client/ui/shared/backButton";
 import { PassportNavigation } from "@/client/ui/shared/passportNavigation";
 import { PassportScreen } from "@/client/ui/shared/passportScreen";
 import { LoadingScreen } from "@/client/ui/shared/loadingScreen";
+import { Avatar } from "@/client/ui/shared/primitives/avatar";
 import { Button } from "@/client/ui/shared/primitives/button";
 import { DisplayHeading, LeadText } from "@/client/ui/shared/primitives/typography";
 import { usePassportCollaborators } from "@/client/ui/passportCollaborators";
 import { SignInBand } from "./signInBand";
 import { AuthorizationReview } from "./review/authorizationReview";
+import { AuthorizationSummary } from "./review/authorizationSummary";
 import { InvalidAuthorization } from "./invalidAuthorization";
 import { ManualAuthorization } from "./manual-entry/manualAuthorization";
 import { usePassportAuthorization, type AuthorizationController } from "./usePassportAuthorization";
@@ -40,9 +47,16 @@ import { usePassportAuthorization, type AuthorizationController } from "./usePas
 const AUTHORIZATION_LOADING_HEIGHT =
   "min-h-[calc(100svh-var(--passport-header-height)-var(--passport-context-band-height))]";
 
+/** What the user approved, kept for the screen shown when the app cannot be reached. */
+type ApprovalRecord = Readonly<{
+  capabilities: readonly ConsentCapability[];
+  identity: LocalIdentityMetadata;
+}>;
+
 function AuthorizationFlow() {
   const { controller: passportAuthorizationController, state: authorization } =
     usePassportAuthorization();
+  const [approval, setApproval] = useState<ApprovalRecord>();
 
   if (!passportAuthorizationController || !authorization) {
     return <LoadingScreen className={AUTHORIZATION_LOADING_HEIGHT} label="Loading authorization" />;
@@ -72,7 +86,7 @@ function AuthorizationFlow() {
         </PassportScreen>
       );
     case "approved":
-      return <AuthorizationTerminal outcome="approved" />;
+      return <AuthorizationTerminal approval={approval} outcome="approved" />;
     case "cancelled":
       return <AuthorizationTerminal outcome="cancelled" />;
     case "review":
@@ -81,11 +95,10 @@ function AuthorizationFlow() {
     case "completing":
       return (
         <>
-          {authorization.review.callbackHost ? (
-            <SignInBand requester={authorization.review.callbackHost} />
-          ) : null}
+          <SignInBand requester={authorization.review.callbackHost} />
           <AuthorizationWithIdentity
             authorization={authorization}
+            onApprove={setApproval}
             passportAuthorizationController={passportAuthorizationController}
           />
         </>
@@ -113,9 +126,11 @@ type AuthorizationIdentityView =
 
 function AuthorizationWithIdentity({
   authorization,
+  onApprove,
   passportAuthorizationController,
 }: {
   authorization: ActiveAuthorization;
+  onApprove: (approval: ApprovalRecord) => void;
   passportAuthorizationController: AuthorizationController;
 }) {
   const identityCatalog = useIdentityCatalog();
@@ -147,6 +162,7 @@ function AuthorizationWithIdentity({
           actions={identityCatalog.actions}
           authorization={authorization}
           catalog={identityCatalog.catalog}
+          onApprove={onApprove}
           passportAuthorizationController={passportAuthorizationController}
         />
       );
@@ -157,11 +173,13 @@ function ReadyAuthorizationWithIdentity({
   actions,
   authorization,
   catalog,
+  onApprove,
   passportAuthorizationController,
 }: {
   actions: IdentityCatalogActions;
   authorization: ActiveAuthorization;
   catalog: LocalIdentityCatalog;
+  onApprove: (approval: ApprovalRecord) => void;
   passportAuthorizationController: AuthorizationController;
 }) {
   const { IdentitySetup } = usePassportCollaborators();
@@ -171,6 +189,7 @@ function ReadyAuthorizationWithIdentity({
   }));
   // Consent belongs to the pending request, including while switching or managing identities.
   const [declinedEncryptionPaths, setDeclinedEncryptionPaths] = useState<readonly string[]>([]);
+  const [detailsShown, setDetailsShown] = useState(false);
   const state = resolveAuthorizationIdentityView(navigation, catalog);
 
   if (state.view === "first-identity-setup") {
@@ -288,6 +307,7 @@ function ReadyAuthorizationWithIdentity({
     );
   return (
     <AuthorizationReview
+      details={{ shown: detailsShown, onChange: setDetailsShown }}
       encryptionConsent={{
         declinedPaths: declinedEncryptionPaths,
         onChange: setDeclinedEncryptionPaths,
@@ -295,6 +315,13 @@ function ReadyAuthorizationWithIdentity({
       identity={activeIdentity}
       onAuthorize={(declinedEncryptionPaths) => {
         if (activeIdentity) {
+          onApprove({
+            capabilities: withDeclinedEncryption(
+              authorization.review.capabilities,
+              declinedEncryptionPaths,
+            ),
+            identity: activeIdentity,
+          });
           if (declinedEncryptionPaths.length > 0) {
             void passportAuthorizationController.approve(
               activeIdentity.publicIdentity.publicKeyZ32,
@@ -343,7 +370,13 @@ function resolveAuthorizationIdentityView(
   return navigation;
 }
 
-function AuthorizationTerminal({ outcome }: { outcome: "approved" | "cancelled" }) {
+function AuthorizationTerminal({
+  approval,
+  outcome,
+}: {
+  approval?: ApprovalRecord | undefined;
+  outcome: "approved" | "cancelled";
+}) {
   const approved = outcome === "approved";
   return (
     <PassportScreen className="gap-6">
@@ -353,20 +386,22 @@ function AuthorizationTerminal({ outcome }: { outcome: "approved" | "cancelled" 
       >
         Authorization
       </DisplayHeading>
-      <LeadText>
-        {approved
-          ? "You can return to the app or device where you started."
-          : "No authorization was granted."}
-      </LeadText>
+      {approved ? null : <LeadText>No authorization was granted.</LeadText>}
+      {approved && approval ? (
+        <AuthorizationSummary capabilities={approval.capabilities} granted />
+      ) : null}
       {approved ? (
-        <Image
-          alt=""
-          aria-hidden="true"
-          className="mx-auto size-50"
-          height={200}
-          src="/illustrations/checkmark.png"
-          width={200}
-        />
+        <div className="flex flex-col items-center gap-6">
+          <Image
+            alt=""
+            aria-hidden="true"
+            className="mx-auto size-50"
+            height={200}
+            src="/illustrations/checkmark.png"
+            width={200}
+          />
+          {approval ? <AuthorizedPubkyChip identity={approval.identity} /> : null}
+        </div>
       ) : null}
       {approved ? (
         <PassportNavigation
@@ -381,6 +416,28 @@ function AuthorizationTerminal({ outcome }: { outcome: "approved" | "cancelled" 
         <PassportNavigation back={<BackButton onClick={goHome} />} />
       )}
     </PassportScreen>
+  );
+}
+
+/** Ring's pubky chip under the check: which pubky approved the request. */
+function AuthorizedPubkyChip({ identity }: { identity: LocalIdentityMetadata }) {
+  const profile = identityProfile(identity);
+  const name = profile.name ?? "Your Pubky";
+  const publicKey = shortPublicKey(identity.publicIdentity.publicKeyZ32);
+  return (
+    <p className="flex max-w-full items-center gap-2 rounded-full bg-card py-1 pl-1 pr-3 text-sm font-bold leading-5">
+      <span className="sr-only">Authorized with </span>
+      <Avatar
+        className="size-6 text-[10px]"
+        fallback={name}
+        size="sm"
+        src={profile.pictureUrl ?? undefined}
+      />
+      <span className="min-w-0 truncate">{name}</span>
+      <span className="shrink-0 text-xs font-medium uppercase tracking-[0.1em] text-muted-foreground">
+        {publicKey}
+      </span>
+    </p>
   );
 }
 

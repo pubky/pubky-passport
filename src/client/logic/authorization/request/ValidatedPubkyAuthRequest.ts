@@ -10,6 +10,7 @@ import {
   type PubkyAuthParseError,
 } from "./parser/pubkyAuthRequestParser";
 import type { ValidatedPubkyAuthCallbacks } from "./parser/pubkyAuthUrls";
+import { isBroadScope, withDeclinedEncryption } from "./capabilityConsent";
 
 /** One safe capability row rendered during authorization review. */
 type AuthorizationCapability = Readonly<{
@@ -24,7 +25,9 @@ type AuthorizationCapability = Readonly<{
 export type AuthorizationRequestReview = Readonly<{
   authenticationMethod: PubkyAuthenticationMethod;
   capabilities: readonly AuthorizationCapability[];
+  /** `x-source`: a name the app chose for itself. Validated, unverified, and never displayed. */
   requesterName?: string;
+  /** Host of the validated return link: the only requester name Passport shows. */
   callbackHost?: string;
   /** z-base-32 pubky the app requires for this sign-in (`spk`); approval with any other fails. */
   expectedSigner?: string;
@@ -88,17 +91,13 @@ export class ValidatedPubkyAuthRequest {
     );
     if (declinedEncryptionPaths.some((path) => !encryptionPaths.has(path))) return undefined;
 
-    const capabilities = this.review.capabilities.flatMap((capability) => {
-      // A directory key can derive all descendant keys. Removing a child permission must
-      // therefore remove a covering directory key as well, while retaining its storage access.
-      const encrypt =
-        capability.encrypt &&
-        !declinedEncryptionPaths.some(
-          (path) =>
-            capability.path === path ||
-            (capability.path.endsWith("/") && path.startsWith(capability.path)),
-        );
-      const actions = `${capability.read ? "r" : ""}${capability.write ? "w" : ""}${encrypt ? "e" : ""}`;
+    // A directory key can derive all descendant keys. Removing a child permission must
+    // therefore remove a covering directory key as well, while retaining its storage access.
+    const capabilities = withDeclinedEncryption(
+      this.review.capabilities,
+      declinedEncryptionPaths,
+    ).flatMap((capability) => {
+      const actions = `${capability.read ? "r" : ""}${capability.write ? "w" : ""}${capability.encrypt ? "e" : ""}`;
       return actions ? [`${capability.path}:${actions}`] : [];
     });
     return capabilities.join(",");
@@ -155,7 +154,7 @@ function createAuthorizationReview(
 }
 
 function getCapabilityScope(path: string): AuthorizationCapability["scope"] {
-  return path === "/" || path === "/pub/" || path === "/priv/" ? "broad" : "specific";
+  return isBroadScope(path) ? "broad" : "specific";
 }
 
 function getCallbackHost(callbacks: Readonly<ValidatedPubkyAuthCallbacks>): string | undefined {

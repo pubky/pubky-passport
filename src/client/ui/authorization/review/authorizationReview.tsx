@@ -1,5 +1,9 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
+import {
+  scopeCoversPath,
+  withDeclinedEncryption,
+} from "@/client/logic/authorization/request/capabilityConsent";
 import type { AuthorizationRequestReview } from "@/client/logic/authorization/request/ValidatedPubkyAuthRequest";
 import {
   identityProfile,
@@ -8,15 +12,25 @@ import {
 import { AppleLogo } from "@/client/ui/shared/brand/appleLogo";
 import { GoogleLogo } from "@/client/ui/shared/brand/googleLogo";
 import { shortPublicKey } from "@/client/ui/shared/formatPublicKey";
-import { CheckIcon, SettingsIcon, SquareUserRoundIcon, XIcon } from "@/client/ui/shared/icons";
+import {
+  CheckIcon,
+  EyeOffIcon,
+  ListIcon,
+  SettingsIcon,
+  SquareUserRoundIcon,
+  XIcon,
+} from "@/client/ui/shared/icons";
 import { IdentitySummary } from "@/client/ui/shared/identitySummary";
 import { PassportNavigation } from "@/client/ui/shared/passportNavigation";
 import { PassportScreen } from "@/client/ui/shared/passportScreen";
 import { Button } from "@/client/ui/shared/primitives/button";
-import { DisplayHeading } from "@/client/ui/shared/primitives/typography";
-import { formatPermissionAccess, PermissionList, PermissionRow } from "./permissionList";
+import { AuthorizationSummary } from "./authorizationSummary";
+import { EncryptedDataCard } from "./encryptedDataCard";
+import { MiniPubkyCard } from "./miniPubkyCard";
+import { CapabilityCard, IdentityVerificationCard } from "./requestCards";
 
 function AuthorizationReview({
+  details,
   encryptionConsent,
   identity,
   onAuthorize,
@@ -26,6 +40,8 @@ function AuthorizationReview({
   phase,
   review,
 }: {
+  /** Lets the flow keep the details open while the user switches or manages identities. */
+  details?: { shown: boolean; onChange: (shown: boolean) => void };
   encryptionConsent?: {
     declinedPaths: readonly string[];
     onChange: (declinedPaths: readonly string[]) => void;
@@ -40,6 +56,9 @@ function AuthorizationReview({
 }) {
   const [localDeclinedPaths, setLocalDeclinedPaths] = useState<readonly string[]>([]);
   const declinedEncryptionPaths = encryptionConsent?.declinedPaths ?? localDeclinedPaths;
+  const [localDetailsShown, setLocalDetailsShown] = useState(false);
+  const detailsShown = details?.shown ?? localDetailsShown;
+  const setDetailsShown = details?.onChange ?? setLocalDetailsShown;
   const [submitted, setSubmitted] = useState(false);
   const approvalStarted = useRef(false);
   const busy = phase !== "review" || submitted;
@@ -48,13 +67,16 @@ function AuthorizationReview({
       review.capabilities.filter((capability) => capability.encrypt).map(({ path }) => path),
     ),
   ];
-  const hasSelectedEncryption = encryptionPaths.some(
-    (path) => !declinedEncryptionPaths.includes(path),
+  const approvedCapabilities = useMemo(
+    () => withDeclinedEncryption(review.capabilities, declinedEncryptionPaths),
+    [review.capabilities, declinedEncryptionPaths],
   );
+  const hasSelectedEncryption = approvedCapabilities.some((capability) => capability.encrypt);
   const hasOverlappingEncryption = encryptionPaths.some((path) =>
     encryptionPaths.some((other) => other !== path && scopeCoversPath(path, other)),
   );
   const hasBroadAccess = review.capabilities.some((capability) => capability.scope === "broad");
+  const identityOnly = review.capabilities.length === 0;
   const profile = identityProfile(identity);
   const identityName = profile.name ?? "Your Pubky";
   const providerBadge = identity?.googleAccount ? (
@@ -62,14 +84,22 @@ function AuthorizationReview({
   ) : identity?.appleAccount ? (
     <AppleLogo />
   ) : undefined;
-  const requester = review.requesterName ?? review.callbackHost ?? "this service";
   // `spk`: the app chose the pubky. Approval uses that pubky or nothing, and the SDK signer
   // refuses any other key.
   const expectedSigner = review.expectedSigner;
   const isExpectedIdentity =
     expectedSigner !== undefined && identity?.publicIdentity.publicKeyZ32 === expectedSigner;
   const canAuthorize = identity !== undefined && (!expectedSigner || isExpectedIdentity);
-  const appName = review.requesterName ?? review.callbackHost ?? "This app";
+  // Only the callback domain names the app: `x-source` is the app's own claim and is never shown.
+  const appName = review.callbackHost ?? "An app";
+  const grantsData = approvedCapabilities.some(
+    (capability) => capability.read || capability.write || capability.encrypt,
+  );
+  const trustWarning = !grantsData
+    ? `${TRUST_WARNING} Authorizing proves you control this pubky. It does not grant access to your data.`
+    : hasSelectedEncryption
+      ? `${TRUST_WARNING} ${ENCRYPTION_WARNING}`
+      : TRUST_WARNING;
 
   const setEncryptionAllowed = (path: string, allowed: boolean) => {
     if (busy || approvalStarted.current) return;
@@ -85,15 +115,11 @@ function AuthorizationReview({
   return (
     <PassportScreen>
       <div className="flex flex-1 flex-col gap-6">
-        <DisplayHeading
-          accent={<FittedRequester>{requester}</FittedRequester>}
-          aria-label={`Sign in to ${requester}`}
-        >
-          Sign in to
-        </DisplayHeading>
+        {/* `m-0!`: sr-only's -1px margin would put the heading outside the column. */}
+        <h1 className="sr-only m-0!">Authorization request</h1>
         {expectedSigner && isExpectedIdentity ? (
           <div className="flex flex-col gap-1 rounded-2xl border border-brand/30 bg-brand/10 p-4 text-sm leading-5">
-            <strong className="font-bold text-foreground">
+            <strong className="font-bold text-foreground wrap-anywhere">
               {profile.name
                 ? `${appName} asked to sign in as ${profile.name} (${shortPublicKey(expectedSigner)})`
                 : `${appName} asked to sign in as ${shortPublicKey(expectedSigner)}`}
@@ -119,218 +145,168 @@ function AuthorizationReview({
             This request includes broad access that is not limited to one app namespace.
           </p>
         ) : null}
-        <PermissionList>
-          {review.capabilities.length === 0 ? (
-            <p className="text-sm font-medium text-muted-foreground">
-              No data permissions requested.
-            </p>
-          ) : (
-            review.capabilities.map((capability, index) => (
-              <Fragment key={`${capability.path}:${index}`}>
-                {capability.read || capability.write ? (
-                  <PermissionRow
-                    access={formatPermissionAccess(capability)}
-                    path={capability.path}
-                  />
-                ) : null}
-                {capability.encrypt &&
-                review.capabilities.findIndex(
-                  (other) => other.encrypt && other.path === capability.path,
-                ) === index ? (
-                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-brand/20 bg-brand/5 p-3 has-disabled:cursor-default has-disabled:opacity-60">
-                    <input
-                      aria-describedby="authorization-encryption-warning"
-                      aria-label={`Encrypt and decrypt content ${capability.path}`}
-                      checked={!declinedEncryptionPaths.includes(capability.path)}
-                      className="mt-0.5 size-4 shrink-0 accent-brand"
-                      disabled={busy}
-                      onChange={(event) =>
-                        setEncryptionAllowed(capability.path, event.currentTarget.checked)
-                      }
-                      type="checkbox"
-                    />
-                    <span className="min-w-0 text-sm font-medium leading-5">
-                      <span className="block">Encrypt and decrypt content</span>
-                      <bdi className="block break-all text-xs text-muted-foreground" dir="ltr">
-                        {capability.path}
-                      </bdi>
-                    </span>
-                  </label>
-                ) : null}
-              </Fragment>
-            ))
-          )}
-          {encryptionPaths.length > 0 ? (
-            <p
-              className="text-sm leading-5 text-muted-foreground"
-              id="authorization-encryption-warning"
-            >
-              Sharing an encryption key lets this service encrypt and decrypt content in that scope,
-              including future content. Once shared, the key cannot be revoked.
-            </p>
-          ) : null}
-          {hasOverlappingEncryption ? (
-            <p className="text-sm leading-5 text-muted-foreground">
-              A folder key also covers its contents. Declining a nested scope also declines any
-              requested folder keys that cover it. Selecting a folder key selects its nested scopes.
-            </p>
-          ) : null}
-        </PermissionList>
-        <section className="flex flex-col gap-2" aria-labelledby="authorization-identity-heading">
-          <h2 className="sr-only" id="authorization-identity-heading">
-            Signing identity
-          </h2>
-          <div className="flex flex-col gap-4 rounded-2xl bg-card p-4">
-            <div className="flex min-h-10 items-center gap-2">
-              {identity ? (
-                <IdentitySummary
-                  avatarSrc={profile.pictureUrl ?? undefined}
-                  badge={providerBadge}
-                  detail={shortPublicKey(identity.publicIdentity.publicKeyZ32)}
-                  detailClassName="uppercase"
-                  name={identityName}
-                />
+        <div className="flex flex-col gap-8" id="authorization-request">
+          {detailsShown ? (
+            <div className="flex flex-col gap-6">
+              {identityOnly ? (
+                <IdentityVerificationCard />
               ) : (
-                <span className="min-w-0 flex-1 text-sm font-medium text-muted-foreground">
-                  No local identity available
-                </span>
+                <CapabilityCard capabilities={approvedCapabilities} />
               )}
-            </div>
-            <div
-              className={isExpectedIdentity ? "grid grid-cols-1 gap-3" : "grid grid-cols-2 gap-3"}
-            >
-              <Button
-                className="min-w-0"
-                disabled={busy || !identity}
-                onClick={onManage}
-                size="sm"
-                type="button"
-                variant="secondary"
-              >
-                <SettingsIcon />
-                Manage
-              </Button>
-              {isExpectedIdentity ? null : (
-                <Button
-                  className="min-w-0"
+              {encryptionPaths.length > 0 ? (
+                <EncryptedDataCard
+                  declinedPaths={declinedEncryptionPaths}
+                  describedBy="authorization-trust-warning"
                   disabled={busy}
-                  onClick={onSwitch}
-                  size="sm"
-                  type="button"
-                  variant="secondary"
-                >
-                  <SquareUserRoundIcon />
-                  Switch
-                </Button>
-              )}
+                  hasOverlap={hasOverlappingEncryption}
+                  onAllowedChange={setEncryptionAllowed}
+                  paths={encryptionPaths}
+                />
+              ) : null}
+              <p className={WARNING_CLASS_NAME} id="authorization-trust-warning">
+                {trustWarning}
+              </p>
             </div>
-          </div>
-        </section>
-        <p className="text-sm font-medium leading-5 text-muted-foreground opacity-80">
-          Make sure you trust this service, browser, or device before authorizing with your pubky.{" "}
-          <strong className="font-bold text-foreground">
-            {describeAuthorizationEffect(
-              review.capabilities,
-              requester,
-              encryptionPaths.length > 0,
-              hasSelectedEncryption,
+          ) : (
+            <AuthorizationSummary capabilities={approvedCapabilities} />
+          )}
+          <section
+            aria-labelledby="authorization-identity-heading"
+            className={detailsShown ? undefined : "flex flex-col gap-3 rounded-2xl bg-card p-4"}
+          >
+            <h2 className="sr-only m-0!" id="authorization-identity-heading">
+              Signing identity
+            </h2>
+            {detailsShown ? (
+              <MiniPubkyCard
+                identity={
+                  identity
+                    ? {
+                        avatarSrc: profile.pictureUrl ?? undefined,
+                        badge: providerBadge,
+                        name: identityName,
+                        publicKey: shortPublicKey(identity.publicIdentity.publicKeyZ32),
+                      }
+                    : undefined
+                }
+                onSwitch={isExpectedIdentity ? undefined : onSwitch}
+                switchDisabled={busy}
+              />
+            ) : (
+              <>
+                <div className="flex min-h-10 items-center gap-2">
+                  {identity ? (
+                    <IdentitySummary
+                      avatarSrc={profile.pictureUrl ?? undefined}
+                      badge={providerBadge}
+                      detail={shortPublicKey(identity.publicIdentity.publicKeyZ32)}
+                      detailClassName="uppercase"
+                      name={identityName}
+                    />
+                  ) : (
+                    <span className="min-w-0 flex-1 text-sm font-medium text-muted-foreground">
+                      No local identity available
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={
+                    isExpectedIdentity ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2"
+                  }
+                >
+                  <Button
+                    className="min-w-0"
+                    disabled={busy || !identity}
+                    onClick={onManage}
+                    size="sm"
+                    type="button"
+                    variant="secondary"
+                  >
+                    <SettingsIcon />
+                    Manage
+                  </Button>
+                  {isExpectedIdentity ? null : (
+                    <Button
+                      className="min-w-0"
+                      disabled={busy}
+                      onClick={onSwitch}
+                      size="sm"
+                      type="button"
+                      variant="secondary"
+                    >
+                      <SquareUserRoundIcon />
+                      Switch
+                    </Button>
+                  )}
+                </div>
+              </>
             )}
-          </strong>
-        </p>
+          </section>
+        </div>
         {phase === "granting" ? (
           <p aria-live="polite" className="text-sm font-medium leading-5 text-muted-foreground">
             The grant is being committed and can no longer be cancelled.
           </p>
         ) : null}
-        <PassportNavigation
-          back={
-            <Button
-              className="w-full"
-              disabled={busy}
-              onClick={onCancel}
-              size="lg"
-              type="button"
-              variant="outline"
-            >
-              <XIcon />
-              Cancel
-            </Button>
-          }
-          className="mt-auto"
-          confirm={
-            <Button
-              className="w-full"
-              disabled={busy || !canAuthorize}
-              onClick={() => {
-                if (busy || approvalStarted.current || !canAuthorize) return;
-                approvalStarted.current = true;
-                setSubmitted(true);
-                onAuthorize(
-                  encryptionPaths.filter((path) => declinedEncryptionPaths.includes(path)),
-                );
-              }}
-              size="lg"
-              type="button"
-            >
-              <CheckIcon />
-              <span aria-live="polite">{authorizationButtonLabel(phase)}</span>
-            </Button>
-          }
-        />
+        <div className="mt-auto flex flex-col gap-4">
+          <Button
+            aria-controls="authorization-request"
+            aria-expanded={detailsShown}
+            className="w-full"
+            onClick={() => setDetailsShown(!detailsShown)}
+            size="lg"
+            type="button"
+            variant="secondary"
+          >
+            {detailsShown ? <EyeOffIcon /> : <ListIcon />}
+            {detailsShown ? "Hide Details" : "Show Details"}
+          </Button>
+          <PassportNavigation
+            back={
+              <Button
+                className="w-full"
+                disabled={busy}
+                onClick={onCancel}
+                size="lg"
+                type="button"
+                variant="outline"
+              >
+                <XIcon />
+                Cancel
+              </Button>
+            }
+            className="grid-cols-2 gap-3"
+            confirm={
+              <Button
+                className="w-full"
+                disabled={busy || !canAuthorize}
+                onClick={() => {
+                  if (busy || approvalStarted.current || !canAuthorize) return;
+                  approvalStarted.current = true;
+                  setSubmitted(true);
+                  onAuthorize(
+                    encryptionPaths.filter((path) => declinedEncryptionPaths.includes(path)),
+                  );
+                }}
+                size="lg"
+                type="button"
+              >
+                <CheckIcon />
+                <span aria-live="polite">{authorizationButtonLabel(phase)}</span>
+              </Button>
+            }
+          />
+        </div>
       </div>
     </PassportScreen>
   );
 }
 
-const MINIMUM_REQUESTER_FONT_SIZE_PX = 32;
-
-function FittedRequester({ children }: { children: string }) {
-  const requesterRef = useRef<HTMLElement>(null);
-
-  useLayoutEffect(() => {
-    const requester = requesterRef.current;
-    const container = requester?.parentElement ?? null;
-    if (!requester || !container) return;
-
-    const fit = () => {
-      requester.style.removeProperty("font-size");
-      requester.style.whiteSpace = "nowrap";
-
-      const availableWidth = container.clientWidth;
-      // With wrapping off, `scrollWidth` is the single-line text width.
-      const requiredWidth = requester.scrollWidth;
-      if (availableWidth <= 0 || requiredWidth <= availableWidth) return;
-
-      const baseFontSize = Number.parseFloat(window.getComputedStyle(requester).fontSize);
-      if (!Number.isFinite(baseFontSize)) return;
-
-      const fittedFontSize = (baseFontSize * availableWidth) / requiredWidth;
-      requester.style.fontSize = `${Math.max(MINIMUM_REQUESTER_FONT_SIZE_PX, fittedFontSize)}px`;
-      if (fittedFontSize < MINIMUM_REQUESTER_FONT_SIZE_PX) requester.style.whiteSpace = "normal";
-    };
-
-    fit();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
-    resizeObserver?.observe(container);
-    let active = true;
-    void document.fonts?.ready.then(() => {
-      if (active) fit();
-    });
-
-    return () => {
-      active = false;
-      resizeObserver?.disconnect();
-    };
-  }, [children]);
-
-  return (
-    <bdi className="block break-words" ref={requesterRef}>
-      {children}
-    </bdi>
-  );
-}
+const TRUST_WARNING =
+  "Make sure you trust this service, browser, or device before authorizing with your pubky.";
+const ENCRYPTION_WARNING =
+  "Removing access later will not take back shared encryption keys. A shared key also covers content added later.";
+const WARNING_CLASS_NAME = "text-sm font-medium leading-5 text-muted-foreground opacity-80";
 
 function authorizationButtonLabel(
   phase: "review" | "preparing" | "granting" | "completing",
@@ -339,38 +315,6 @@ function authorizationButtonLabel(
   if (phase === "granting") return "Granting access…";
   if (phase === "completing") return "Completing…";
   return "Authorize";
-}
-
-function describeAuthorizationEffect(
-  capabilities: AuthorizationRequestReview["capabilities"],
-  requester: string,
-  hasEncryptionRequest: boolean,
-  hasSelectedEncryption: boolean,
-): string {
-  const canRead = capabilities.some((capability) => capability.read);
-  const canWrite = capabilities.some((capability) => capability.write);
-
-  const storageEffect =
-    canRead && canWrite
-      ? `Authorizing will allow ${requester} to read and update your data.`
-      : canRead
-        ? `Authorizing will allow ${requester} to read your data.`
-        : canWrite
-          ? `Authorizing will allow ${requester} to update your data.`
-          : hasEncryptionRequest
-            ? "This request does not ask for storage access."
-            : "This request does not ask for data access.";
-
-  if (hasSelectedEncryption) {
-    return `${storageEffect} Authorizing will share encryption keys with ${requester} for the selected scopes.`;
-  }
-  if (hasEncryptionRequest) return `${storageEffect} No encryption keys will be shared.`;
-  return storageEffect;
-}
-
-/** A directory key can derive every descendant's key; a file key covers only that file. */
-function scopeCoversPath(scope: string, path: string): boolean {
-  return scope === path || (scope.endsWith("/") && path.startsWith(scope));
 }
 
 export { AuthorizationReview };
