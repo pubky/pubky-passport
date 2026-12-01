@@ -378,6 +378,33 @@ test.describe("with Apple login on", () => {
     expect(page.url()).toBe(`${APPLE_ORIGIN}/authorize`);
   });
 
+  test("Passport opened as a popup opens Google as its own popup from the click", async ({
+    context,
+    page,
+  }) => {
+    await installFakeApple(context);
+    const requests = await answeringGoogle(context);
+    await page.goto(`${APPLE_ORIGIN}/`);
+    const passportPopup = page.waitForEvent("popup");
+    // The app opens Passport; Passport then opens Google only from the person's click.
+    await page.evaluate(
+      (url) => window.open(url, "passport", "popup,width=520,height=760"),
+      authorizeUrl(APPLE_ORIGIN),
+    );
+    const passport = await passportPopup;
+    const continueWithGoogle = passport.getByRole("button", { name: "Continue with Google" });
+    await expect(continueWithGoogle).toBeEnabled();
+    expect(requests).toHaveLength(0);
+
+    const googlePopup = passport.waitForEvent("popup");
+    await continueWithGoogle.click();
+    await googlePopup;
+    await expect(passport.getByRole("heading", { name: "Drive access optional." })).toBeVisible();
+    expect(new URL(passport.url()).pathname).toBe("/authorize");
+    expect(requests).toHaveLength(1);
+    await expectNothingKept(passport);
+  });
+
   test("Continue with Apple opens Apple's window from the click, then reuses it for iCloud", async ({
     context,
     page,
@@ -549,77 +576,44 @@ test.describe("with Apple login off", () => {
     await expectTermsNotice(page, page.getByRole("button", { name: "Continue with Google" }));
   });
 
-  test("Use other identity shows Google and waits for the click", async ({ context, page }) => {
+  test("Use other identity goes straight to Google in the same tab", async ({ context, page }) => {
     const google = await fakeGoogle(context);
     const popups = countPopups(page);
     await installGoogleIdentity(page);
 
     await page.goto(authorizeUrl(""));
     await page.getByRole("button", { name: "Switch" }).click();
+    await expect(page.getByRole("button", { name: "Use other identity" })).toBeVisible();
+    expect(google).toHaveLength(0);
     await page.getByRole("button", { name: "Use other identity" }).click();
 
-    await expectTermsNotice(page, page.getByRole("button", { name: "Continue with Google" }));
-    await expect(page.getByRole("button", { name: "Continue with Apple" })).toHaveCount(0);
-    expect(new URL(page.url()).pathname).toBe("/authorize");
-    expect(google).toHaveLength(0);
-    expect(popups.count).toBe(0);
-
-    // Google opens only as a popup from the click; this tab stays on /authorize.
-    const popup = page.waitForEvent("popup");
-    await page.getByRole("button", { name: "Continue with Google" }).click();
-    await expect((await popup).getByRole("heading", { name: "Google" })).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe("/authorize");
+    await expect(page).toHaveURL(/^https:\/\/accounts\.google\.com\//u);
+    await expect(page.getByRole("heading", { name: "Google" })).toBeVisible();
     expect(google).toHaveLength(1);
-    expect(popups.count).toBe(1);
+    expect(popups.count).toBe(0);
   });
 
-  test("Passport opened as a popup opens Google as its own popup from the click", async ({
-    context,
-    page,
-  }) => {
-    const requests = await answeringGoogle(context);
-    await page.goto("/");
-    const passportPopup = page.waitForEvent("popup");
-    // The app opens Passport; Passport then opens Google only from the person's click.
-    await page.evaluate(
-      (url) => window.open(url, "passport", "popup,width=520,height=760"),
-      authorizeUrl(""),
-    );
-    const passport = await passportPopup;
-    const continueWithGoogle = passport.getByRole("button", { name: "Continue with Google" });
-    await expect(continueWithGoogle).toBeEnabled();
-    expect(requests).toHaveLength(0);
-
-    const googlePopup = passport.waitForEvent("popup");
-    await continueWithGoogle.click();
-    await googlePopup;
-    await expect(passport.getByRole("heading", { name: "Drive access optional." })).toBeVisible();
-    expect(new URL(passport.url()).pathname).toBe("/authorize");
-    expect(requests).toHaveLength(1);
-    await expectNothingKept(passport);
-  });
-
-  test("an authorization without an identity shows Google and waits for the click", async ({
+  test("an authorization without an identity goes straight to Google in the same tab", async ({
+    baseURL,
     context,
     page,
   }) => {
     const google = await fakeGoogle(context);
-    await context.route("https://client.example/cancel", (route) =>
-      route.fulfill({ contentType: "text/html", body: "<!doctype html><h1>Cancelled</h1>" }),
-    );
     const popups = countPopups(page);
 
     await page.goto(authorizeUrl(""));
 
-    await expect(page.getByLabel("Signing in to client.example")).toBeVisible();
-    await expectTermsNotice(page, page.getByRole("button", { name: "Continue with Google" }));
-    await expect(page.getByRole("button", { name: "Continue with Apple" })).toHaveCount(0);
-    expect(new URL(page.url()).pathname).toBe("/authorize");
-    expect(google).toHaveLength(0);
+    // No choice screen and no click: with Google alone there is nothing to choose.
+    await expect(page).toHaveURL(/^https:\/\/accounts\.google\.com\//u);
+    await expect(page.getByRole("heading", { name: "Google" })).toBeVisible();
+    expect(google).toHaveLength(1);
     expect(popups.count).toBe(0);
-
-    await page.getByRole("button", { name: "Back" }).click();
-    await expect(page.getByRole("heading", { name: "Cancelled" })).toBeVisible();
+    const request = google[0]!;
+    expect(request.searchParams.get("redirect_uri")).toBe(baseURL);
+    expect(request.searchParams.get("response_type")).toBe("id_token token");
+    expect(request.searchParams.get("state")).toMatch(/^redirect\.[A-Za-z0-9_-]{43}$/u);
+    expect(request.searchParams.get("nonce")).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(request.href).not.toContain(SECRET);
   });
 });
 

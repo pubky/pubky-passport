@@ -36,6 +36,10 @@ import { AuthorizationReview } from "./review/authorizationReview";
 import { InvalidAuthorization } from "./invalidAuthorization";
 import { ManualAuthorization } from "./manual-entry/manualAuthorization";
 import { usePassportAuthorization, type AuthorizationController } from "./usePassportAuthorization";
+import {
+  isGoogleRedirectReturn,
+  returnToAuthorization,
+} from "@/client/logic/google-identity/gia/googleRedirectBootstrap";
 
 const AUTHORIZATION_LOADING_HEIGHT =
   "min-h-[calc(100svh-var(--passport-header-height)-var(--passport-context-band-height))]";
@@ -56,7 +60,7 @@ function AuthorizationFlow() {
     case "manual-entry":
       return <ManualAuthorization onBack={goHome} />;
     case "invalid":
-      return <InvalidAuthorization onBack={goHome} />;
+      return <InvalidAuthorization onBack={goHome} interrupted={isGoogleRedirectReturn()} />;
     case "failed":
       return (
         <PassportScreen className="gap-6">
@@ -167,7 +171,10 @@ function ReadyAuthorizationWithIdentity({
   const { IdentitySetup } = usePassportCollaborators();
   const Setup = IdentitySetup ?? IdentityEstablishmentFlow;
   const [navigation, setNavigation] = useState<AuthorizationIdentityView>(() => ({
-    view: catalog.identities.length === 0 ? "first-identity-setup" : "review",
+    view:
+      catalog.identities.length === 0 || isGoogleRedirectReturn()
+        ? "first-identity-setup"
+        : "review",
   }));
   // Consent belongs to the pending request, including while switching or managing identities.
   const [declinedEncryptionPaths, setDeclinedEncryptionPaths] = useState<readonly string[]>([]);
@@ -176,10 +183,26 @@ function ReadyAuthorizationWithIdentity({
   if (state.view === "first-identity-setup") {
     return (
       <Setup
+        // Google may start by itself only when the page opened without an identity or came back
+        // from Google. If the last identity is removed during the request, the person chooses.
+        forAuthorization={navigation.view === "first-identity-setup"}
         onBack={() => {
+          // After a Google trip that began at Use other identity, Back returns to the review and
+          // the identities this browser already has. With none, it ends the request.
+          if (
+            isGoogleRedirectReturn() &&
+            catalog.identities.length > 0 &&
+            returnToAuthorization()
+          ) {
+            return;
+          }
           void passportAuthorizationController.cancel();
         }}
-        onComplete={() => setNavigation({ view: "review" })}
+        onComplete={() => {
+          // The root callback has a narrower CSP; grant approval belongs on /authorize.
+          if (isGoogleRedirectReturn()) returnToAuthorization();
+          else setNavigation({ view: "review" });
+        }}
       />
     );
   }

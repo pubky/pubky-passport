@@ -10,6 +10,12 @@ import type { PassportAuthorizationViewState } from "@/client/logic/authorizatio
 import type { PubkyPublicIdentity } from "@/client/logic/pubky/pubkyIdentityKey";
 import type { LocalIdentityCatalog } from "@/client/logic/local-identity/localIdentityModels";
 import {
+  resumeGoogleRedirect,
+  setGoogleRedirectRequest,
+} from "@/client/logic/google-identity/gia/googleRedirectBootstrap";
+import { GOOGLE_REDIRECT_STORAGE_KEY } from "@/libs/authorization/googleRedirectConstants";
+import type { PassportCollaborators } from "@/client/ui/passportCollaborators";
+import {
   fakeAppleIdentityController,
   TEST_APPLE_CONFIGURATION,
 } from "@test-utils/fakeAppleIdentityController";
@@ -41,15 +47,18 @@ const MOCKS = {
 };
 
 function IdentitySetupStub({
+  forAuthorization,
   onBack,
   onComplete,
 }: {
+  forAuthorization?: boolean | undefined;
   onBack?: (() => void) | undefined;
   onComplete: () => void;
 }) {
   return (
     <main>
       <h1>Add identity</h1>
+      {forAuthorization ? <p>Authorization identity setup</p> : null}
       <button
         onClick={() => {
           MOCKS.catalogListener?.();
@@ -807,6 +816,7 @@ describe("AuthorizationFlow", () => {
     await user.click(screen.getByRole("button", { name: /use other identity/iu }));
 
     expect(screen.getByRole("heading", { name: "Add identity" })).toBeInTheDocument();
+    expect(screen.getByText("Authorization identity setup")).toBeInTheDocument();
     expect(screen.getAllByLabelText("Signing in to requesting.app")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Complete identity setup" }));
     expect(screen.getByRole("heading", { name: "Sign in to requesting.app" })).toBeInTheDocument();
@@ -859,6 +869,95 @@ describe("AuthorizationFlow", () => {
     expect(screen.getByRole("heading", { name: "Sign in to requesting.app" })).toBeInTheDocument();
   });
 
+  it("lets the person choose when the last identity is removed during the request", async () => {
+    const user = userEvent.setup();
+    renderFlow();
+    await screen.findByRole("heading", { name: "Sign in to requesting.app" });
+
+    // Removed here in Manage identity, or in another tab.
+    MOCKS.catalog = { activePublicKeyZ32: null, identities: [] };
+    act(() => {
+      MOCKS.catalogListener?.();
+    });
+
+    expect(screen.getByRole("heading", { name: "Add identity" })).toBeInTheDocument();
+    // Not the variant that sends the tab to Google by itself.
+    expect(screen.queryByText("Authorization identity setup")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(MOCKS.cancel).toHaveBeenCalledOnce();
+  });
+
+  describe("on the page Google returned to", () => {
+    const REQUEST_URL =
+      "pubkyauth://signin?caps=/pub/example.app/:rw&relay=https://relay.example/inbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8";
+    const navigate = vi.fn();
+
+    beforeEach(() => {
+      const browserWindow = window;
+      browserWindow.sessionStorage.setItem(
+        GOOGLE_REDIRECT_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          requestUrl: REQUEST_URL,
+          state: `redirect.${"s".repeat(43)}`,
+          nonce: "n".repeat(43),
+          expiresAt: Date.now() + 60_000,
+          operation: "establish",
+          allowWithoutVisibleBackup: false,
+        }),
+      );
+      expect(resumeGoogleRedirect(browserWindow)?.status).toBe("valid");
+      // Navigation is the browser boundary; everything else is the real window.
+      vi.stubGlobal(
+        "window",
+        new Proxy(browserWindow, {
+          get(target, property) {
+            if (property === "location")
+              return Object.assign(new URL(target.location.href), { replace: navigate });
+            return Reflect.get(target, property, target) as unknown;
+          },
+        }),
+      );
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      setGoogleRedirectRequest({ status: "empty" }, window);
+      navigate.mockReset();
+    });
+
+    it("resumes the setup even when this browser already has identities", async () => {
+      renderFlow();
+
+      expect(await screen.findByRole("heading", { name: "Add identity" })).toBeInTheDocument();
+      expect(screen.getByText("Authorization identity setup")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Authorize" })).not.toBeInTheDocument();
+    });
+
+    it("Back returns to the review when this browser already has identities", async () => {
+      const user = userEvent.setup();
+      renderFlow();
+
+      await user.click(await screen.findByRole("button", { name: "Back" }));
+
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(
+        `/authorize#d=${encodeURIComponent(REQUEST_URL)}`,
+      );
+      expect(MOCKS.cancel).not.toHaveBeenCalled();
+    });
+
+    it("Back ends the request when this browser has no identity", async () => {
+      const user = userEvent.setup();
+      MOCKS.catalog = { activePublicKeyZ32: null, identities: [] };
+      renderFlow();
+
+      await user.click(await screen.findByRole("button", { name: "Back" }));
+
+      expect(MOCKS.cancel).toHaveBeenCalledOnce();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+  });
+
   it("cancels authorization from first-identity setup", async () => {
     const user = userEvent.setup();
     MOCKS.catalog = { activePublicKeyZ32: null, identities: [] };
@@ -881,26 +980,26 @@ describe("AuthorizationFlow", () => {
         ),
       ) {
         const appleController = fakeAppleIdentityController().controller;
+        const createGoogleIdentityController = vi.fn<
+          PassportCollaborators["createGoogleIdentityController"]
+        >(() => mockGoogleIdentityController({ establishIdentity }));
         render(
           <StrictMode>
             <AppleIdentityConfigurationProvider apple={configuration}>
               {withPassportTestProviders(<AuthorizationFlow />, {
                 ...authorizationCollaborators(),
-                createGoogleIdentityController: () =>
-                  mockGoogleIdentityController({ establishIdentity }),
+                createGoogleIdentityController,
                 createAppleIdentityController: () => appleController,
               })}
             </AppleIdentityConfigurationProvider>
           </StrictMode>,
         );
-        return { appleController, establishIdentity };
+        return { appleController, createGoogleIdentityController, establishIdentity };
       }
 
       async function expectProviderChoice() {
         const google = await screen.findByRole("button", { name: "Continue with Google" });
-        expect(screen.queryAllByRole("button", { name: "Continue with Apple" })).toHaveLength(
-          apple === "on" ? 1 : 0,
-        );
+        expect(screen.getByRole("button", { name: "Continue with Apple" })).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Import it" })).toBeInTheDocument();
         expect(
           screen.queryByRole("heading", { name: "Requesting Google access." }),
@@ -908,16 +1007,93 @@ describe("AuthorizationFlow", () => {
         return google;
       }
 
+      /** With only Google there is nothing to choose: one same-tab sign-in starts by itself. */
+      async function expectGoogleStartedInTheSameTab({
+        createGoogleIdentityController,
+        establishIdentity,
+      }: ReturnType<typeof renderSignIn>) {
+        expect(
+          await screen.findByRole("heading", { name: "Requesting Google access." }),
+        ).toBeInTheDocument();
+        await waitFor(() => expect(establishIdentity).toHaveBeenCalledOnce());
+        // StrictMode's second mount and later renders must not start another navigation.
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(establishIdentity).toHaveBeenCalledOnce();
+        expect(createGoogleIdentityController).toHaveBeenCalledExactlyOnceWith(
+          expect.any(String),
+          expect.any(String),
+          true,
+        );
+        expect(screen.queryByRole("button", { name: "Continue with Google" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Import it" })).toBeNull();
+      }
+
+      if (apple === "off") {
+        it("goes straight to Google in the same tab on first-identity setup", async () => {
+          MOCKS.catalog = { activePublicKeyZ32: null, identities: [] };
+          const signIn = renderSignIn();
+
+          await expectGoogleStartedInTheSameTab(signIn);
+          expect(signIn.appleController.continueWithApple).not.toHaveBeenCalled();
+        });
+
+        it("goes straight to Google in the same tab from Use other identity", async () => {
+          const user = userEvent.setup();
+          const signIn = renderSignIn();
+          await screen.findByRole("heading", { name: "Sign in to requesting.app" });
+          expect(signIn.establishIdentity).not.toHaveBeenCalled();
+          await user.click(screen.getByRole("button", { name: "Switch" }));
+          expect(signIn.establishIdentity).not.toHaveBeenCalled();
+          await user.click(screen.getByRole("button", { name: /use other identity/iu }));
+
+          await expectGoogleStartedInTheSameTab(signIn);
+        });
+
+        it("shows Google and the import link, and waits for a click, when the last identity is removed during the request", async () => {
+          const user = userEvent.setup();
+          const { createGoogleIdentityController, establishIdentity } = renderSignIn();
+          await screen.findByRole("heading", { name: "Sign in to requesting.app" });
+
+          MOCKS.catalog = { activePublicKeyZ32: null, identities: [] };
+          act(() => {
+            MOCKS.catalogListener?.();
+          });
+
+          const google = await screen.findByRole("button", { name: "Continue with Google" });
+          expect(screen.getByRole("button", { name: "Import it" })).toBeInTheDocument();
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+          expect(establishIdentity).not.toHaveBeenCalled();
+          expect(createGoogleIdentityController).not.toHaveBeenCalled();
+
+          await waitFor(() => expect(google).toBeEnabled());
+          await user.click(google);
+          expect(establishIdentity).toHaveBeenCalledOnce();
+          // From the click it is the popup, as on Passport's own pages.
+          expect(createGoogleIdentityController).toHaveBeenCalledExactlyOnceWith(
+            expect.any(String),
+            expect.any(String),
+            false,
+          );
+        });
+        return;
+      }
+
       it("shows the provider choice and import link on first-identity setup", async () => {
         const user = userEvent.setup();
         MOCKS.catalog = { activePublicKeyZ32: null, identities: [] };
-        const { appleController, establishIdentity } = renderSignIn();
+        const { appleController, createGoogleIdentityController, establishIdentity } =
+          renderSignIn();
 
         await expectProviderChoice();
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
         });
         expect(establishIdentity).not.toHaveBeenCalled();
+        expect(createGoogleIdentityController).not.toHaveBeenCalled();
         expect(appleController.continueWithApple).not.toHaveBeenCalled();
 
         await user.click(screen.getByRole("button", { name: "Import it" }));
@@ -948,9 +1124,9 @@ describe("AuthorizationFlow", () => {
         expect(MOCKS.cancel).not.toHaveBeenCalled();
       });
 
-      it("shows the same choice from Use other identity and starts Google only on the click", async () => {
+      it("shows the same choice from Use other identity and opens Google as a popup only on the click", async () => {
         const user = userEvent.setup();
-        const { establishIdentity } = renderSignIn();
+        const { createGoogleIdentityController, establishIdentity } = renderSignIn();
         await screen.findByRole("heading", { name: "Sign in to requesting.app" });
         await user.click(screen.getByRole("button", { name: "Switch" }));
         await user.click(screen.getByRole("button", { name: /use other identity/iu }));
@@ -960,6 +1136,12 @@ describe("AuthorizationFlow", () => {
         await waitFor(() => expect(google).toBeEnabled());
         await user.click(google);
         expect(establishIdentity).toHaveBeenCalledOnce();
+        // No same-tab transport while Apple login is on: Google stays a popup from the click.
+        expect(createGoogleIdentityController).toHaveBeenCalledExactlyOnceWith(
+          expect.any(String),
+          expect.any(String),
+          false,
+        );
       });
     },
   );
