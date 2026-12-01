@@ -56,8 +56,9 @@ identity in the browser.
 
 **Continue with Google** opens Google's sign-in, which also asks for Drive access: the app-data
 permission is required, the permission for files Passport creates (the visible copy) is
-optional. It opens in a popup from that click, on Passport's own pages and during an app
-sign-in alike. Google's profile (name, email, picture) is stored only in the browser.
+optional. When an app sign-in starts Google by itself (Apple off), Google opens in the same tab
+and Passport returns to the request afterwards; everywhere else it opens in a popup from the
+click. Google's profile (name, email, picture) is stored only in the browser.
 
 ### Apple
 

@@ -3,6 +3,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Result } from "better-result";
+import { StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,12 @@ import {
   type MockGoogleIdentityController,
 } from "@test-utils/mockGoogleIdentityController";
 import { withPassportTestProviders } from "@test-utils/googleIdentityConfiguration";
+import { GoogleRedirectAuthorization } from "@/client/logic/google-identity/gia/GoogleRedirectAuthorization";
+import {
+  resumeGoogleRedirect,
+  setGoogleRedirectRequest,
+} from "@/client/logic/google-identity/gia/googleRedirectBootstrap";
+import { GOOGLE_REDIRECT_STORAGE_KEY } from "@/libs/authorization/googleRedirectConstants";
 import { LOGGER } from "@/libs/logger/logger";
 import type { PassportCollaborators } from "@/client/ui/passportCollaborators";
 import { IdentityEstablishmentFlow } from "./identityEstablishmentFlow";
@@ -24,14 +31,20 @@ const COLLABORATORS: Partial<PassportCollaborators> = {
 };
 
 function ConfiguredIdentityEstablishmentFlow({
+  forAuthorization,
   onBack,
   onComplete,
 }: {
+  forAuthorization?: boolean | undefined;
   onBack?: (() => void) | undefined;
   onComplete: () => void;
 }) {
   return withPassportTestProviders(
-    <IdentityEstablishmentFlow onBack={onBack} onComplete={onComplete} />,
+    <IdentityEstablishmentFlow
+      forAuthorization={forAuthorization}
+      onBack={onBack}
+      onComplete={onComplete}
+    />,
     COLLABORATORS,
   );
 }
@@ -103,6 +116,150 @@ describe("IdentityEstablishmentFlow", () => {
     expect(
       within(screen.getByRole("status")).getByText("Waiting for Google..."),
     ).toBeInTheDocument();
+  });
+
+  it("automatically starts Google once for authorization, including StrictMode", async () => {
+    const establishIdentity = vi.fn(() => new Promise<never>(() => undefined));
+    useController(mockGoogleIdentityController({ establishIdentity }));
+    render(
+      <StrictMode>
+        <ConfiguredIdentityEstablishmentFlow forAuthorization onComplete={vi.fn()} />
+      </StrictMode>,
+    );
+
+    await waitFor(() => expect(establishIdentity).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("button", { name: "Continue with Google" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import it" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Waiting for Google..." })).toHaveClass("w-full");
+    expect(MOCKS.constructGoogleIdentityController).toHaveBeenCalledExactlyOnceWith(
+      "google-client-id",
+      "https://homegate.example/",
+      true,
+    );
+  });
+
+  it("keeps a Google failure retryable after the automatic start, and Back leaves the setup", async () => {
+    const user = userEvent.setup();
+    const onBack = vi.fn();
+    const establishIdentity = vi.fn(async () =>
+      Result.err({ code: "google_authorization_denied" as const }),
+    );
+    const controller = mockGoogleIdentityController({ establishIdentity });
+    useController(controller);
+    render(
+      <ConfiguredIdentityEstablishmentFlow forAuthorization onBack={onBack} onComplete={vi.fn()} />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Google access denied." })).toBeVisible();
+    // One start only: the failure waits for the person instead of sending them to Google again.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(establishIdentity).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "Continue with Google" }));
+    await waitFor(() => expect(establishIdentity).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("heading", { name: "Google access denied." })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(onBack).toHaveBeenCalledOnce();
+    // Resetting to idle would show "Waiting for Google..." with nothing left to start it.
+    expect(controller.reset).not.toHaveBeenCalled();
+    expect(establishIdentity).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes a Google return once; mounted again on that page it waits for a click", async () => {
+    window.sessionStorage.setItem(
+      GOOGLE_REDIRECT_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        requestUrl:
+          "pubkyauth://signin?caps=/pub/example.app/:rw&relay=https://relay.example/inbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8",
+        state: `redirect.${"s".repeat(43)}`,
+        nonce: "n".repeat(43),
+        expiresAt: Date.now() + 60_000,
+        operation: "establish",
+        allowWithoutVisibleBackup: false,
+      }),
+    );
+    expect(resumeGoogleRedirect(window)?.status).toBe("valid");
+    const establishIdentity = vi.fn(async () =>
+      Result.err({ code: "google_authorization_failed" as const }),
+    );
+    // Like the real collaborator: the same-tab transport takes the page's return when built.
+    MOCKS.constructGoogleIdentityController.mockImplementation(
+      (googleClientId, _homegateBaseUrl, sameTab) => {
+        if (sameTab) new GoogleRedirectAuthorization(googleClientId).dispose();
+        return mockGoogleIdentityController({ establishIdentity });
+      },
+    );
+    try {
+      const onBack = vi.fn();
+      const first = render(
+        <ConfiguredIdentityEstablishmentFlow
+          forAuthorization
+          onBack={onBack}
+          onComplete={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(establishIdentity).toHaveBeenCalledOnce());
+      expect(MOCKS.constructGoogleIdentityController).toHaveBeenLastCalledWith(
+        "google-client-id",
+        "https://homegate.example/",
+        true,
+      );
+      // The return is used up now, yet this screen still behaves as the one Google started on:
+      // Back leaves the setup rather than showing a choice.
+      expect(await screen.findByRole("heading", { name: "Setup interrupted." })).toBeVisible();
+      await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
+      expect(onBack).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: "Import it" })).toBeNull();
+      first.unmount();
+
+      render(
+        <ConfiguredIdentityEstablishmentFlow
+          forAuthorization
+          onBack={vi.fn()}
+          onComplete={vi.fn()}
+        />,
+      );
+      const continueWithGoogle = await screen.findByRole("button", {
+        name: "Continue with Google",
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(establishIdentity).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: "Waiting for Google..." })).toBeNull();
+
+      await waitFor(() => expect(continueWithGoogle).toBeEnabled());
+      await userEvent.setup().click(continueWithGoogle);
+      await waitFor(() => expect(establishIdentity).toHaveBeenCalledTimes(2));
+      expect(MOCKS.constructGoogleIdentityController).toHaveBeenLastCalledWith(
+        "google-client-id",
+        "https://homegate.example/",
+        false,
+      );
+    } finally {
+      setGoogleRedirectRequest({ status: "empty" }, window);
+    }
+  });
+
+  it("starts nothing by itself outside an authorization", async () => {
+    const establishIdentity = vi.fn(() => new Promise<never>(() => undefined));
+    useController(mockGoogleIdentityController({ establishIdentity }));
+    render(
+      <StrictMode>
+        <ConfiguredIdentityEstablishmentFlow onComplete={vi.fn()} />
+      </StrictMode>,
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(establishIdentity).not.toHaveBeenCalled();
+    expect(MOCKS.constructGoogleIdentityController).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeInTheDocument();
   });
 
   it("only shows contextual back navigation when supplied by its parent flow", async () => {

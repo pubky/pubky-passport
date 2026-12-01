@@ -32,11 +32,13 @@ type ImportIdentity = (
 
 function renderFlow({
   apple = null,
+  forAuthorization = false,
   importIdentity = vi.fn<ImportIdentity>(async () => Result.err({ code: "import_failed" })),
   onBack,
   onComplete = vi.fn(),
 }: {
   apple?: typeof TEST_APPLE_CONFIGURATION | null;
+  forAuthorization?: boolean;
   importIdentity?: ImportIdentity;
   onBack?: () => void;
   onComplete?: () => void;
@@ -46,7 +48,11 @@ function renderFlow({
   const view = render(
     withPassportTestProviders(
       <AppleIdentityConfigurationProvider apple={apple}>
-        <IdentityEstablishmentFlow onBack={onBack} onComplete={onComplete} />
+        <IdentityEstablishmentFlow
+          forAuthorization={forAuthorization}
+          onBack={onBack}
+          onComplete={onComplete}
+        />
       </AppleIdentityConfigurationProvider>,
       {
         createAppleIdentityController: () => fake.controller,
@@ -96,6 +102,10 @@ describe("import link on the provider choice", () => {
     ["start page, Apple on", { apple: TEST_APPLE_CONFIGURATION }],
     ["Add identity, Apple off", { apple: null, onBack: vi.fn() }],
     ["Add identity, Apple on", { apple: TEST_APPLE_CONFIGURATION, onBack: vi.fn() }],
+    [
+      "/authorize and Use other identity, Apple on",
+      { apple: TEST_APPLE_CONFIGURATION, forAuthorization: true, onBack: vi.fn() },
+    ],
   ] as const)(
     "is a one-line text link above the notice and badge (%s)",
     async (_label, options) => {
@@ -126,6 +136,12 @@ describe("import link on the provider choice", () => {
       if (back) expect(precedes(link, back)).toBe(true);
     },
   );
+
+  it("does not appear while /authorize starts Google directly (Apple off)", async () => {
+    const { establishIdentity } = renderFlow({ forAuthorization: true, onBack: vi.fn() });
+    await vi.waitFor(() => expect(establishIdentity).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: LINK })).toBeNull();
+  });
 
   it("opens the import choice and comes back to the provider choice", async () => {
     const user = userEvent.setup();

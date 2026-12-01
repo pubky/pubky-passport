@@ -1,6 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { preload } from "react-dom";
 
+import {
+  hasUnusedGoogleRedirectReturn,
+  isGoogleRedirectReturn,
+} from "@/client/logic/google-identity/gia/googleRedirectBootstrap";
 import { useAppleIdentity, type AppleIdentityHandle } from "@/client/ui/useAppleIdentity";
 import { AppleIdentityError } from "./apple/appleIdentityError";
 import { AppleSignInScreen } from "./apple/appleSignInScreen";
@@ -29,16 +33,41 @@ const ImportIdentityFlow = lazy(async () => {
 });
 
 function IdentityEstablishmentFlow({
+  forAuthorization = false,
   onBack,
   onComplete,
 }: {
+  forAuthorization?: boolean | undefined;
   onBack?: (() => void) | undefined;
   onComplete: () => void;
 }) {
-  const google = useGoogleIdentityEstablishment();
-  const [importing, setImporting] = useState(false);
   const apple = useAppleIdentity();
-  // Nothing starts on its own, /authorize included: the person picks a provider or the import.
+  const appleEnabled = apple !== null;
+  // With only Google, an authorization goes to Google at once, in this tab. With Apple too, the
+  // person picks a provider and Google opens as a popup from that click. A same-tab sign-in that
+  // is already under way resumes on its return, once: if this screen mounts again on the returned
+  // page it waits for a click instead of going to Google by itself a second time.
+  const [startsGoogleAutomatically] = useState(
+    () =>
+      forAuthorization &&
+      (isGoogleRedirectReturn() ? hasUnusedGoogleRedirectReturn() : !appleEnabled),
+  );
+  const google = useGoogleIdentityEstablishment(startsGoogleAutomatically);
+  const [importing, setImporting] = useState(false);
+  const automaticallyStarted = useRef(false);
+  useEffect(() => {
+    if (!startsGoogleAutomatically || automaticallyStarted.current) return;
+    let active = true;
+    // Wait through StrictMode's setup/cleanup probe before starting one navigation.
+    queueMicrotask(() => {
+      if (!active || automaticallyStarted.current) return;
+      automaticallyStarted.current = true;
+      google.establishIdentity();
+    });
+    return () => {
+      active = false;
+    };
+  }, [startsGoogleAutomatically, google]);
   const view = google.view;
   const appleState = apple?.state;
   const restored =
@@ -83,7 +112,8 @@ function IdentityEstablishmentFlow({
       return (
         <GoogleIdentityError
           error={view.error}
-          onBack={google.back}
+          // Nothing to go back to when Google started by itself: Back leaves the setup.
+          onBack={startsGoogleAutomatically && onBack ? onBack : google.back}
           onReplaceInvalidFile={google.replaceInvalidPassportFile}
           onReplaceUndecryptableFile={google.replaceUndecryptablePassportFile}
           onTryAgain={google.establishIdentity}
@@ -94,6 +124,7 @@ function IdentityEstablishmentFlow({
     case "working":
       return <IdentityProgress progress={view.progress} storageName="Google Drive" />;
     case "idle":
+      if (startsGoogleAutomatically) return <GoogleAccessScreen />;
       if (importing) {
         return (
           <Suspense fallback={<LoadingScreen label="Loading" />}>

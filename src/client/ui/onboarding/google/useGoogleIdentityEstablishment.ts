@@ -26,8 +26,9 @@ type GoogleIdentityEstablishmentView =
       mode: "restored";
     };
 
-function useGoogleIdentityEstablishment() {
-  const google = useGoogleIdentityStore("establishment");
+/** `sameTab` sends this tab to Google instead of opening a popup; only /authorize uses it. */
+function useGoogleIdentityEstablishment(sameTab = false) {
+  const google = useGoogleIdentityStore("establishment", sameTab);
 
   return {
     back: google.reset,

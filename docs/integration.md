@@ -45,10 +45,12 @@ the person sees depends on what this browser already has:
 - **An identity in this browser:** Passport goes straight to the review of your request. The
   identity card offers **Switch** (other identities in this browser, or **Use other identity**)
   and **Manage**.
-- **No identity:** Passport shows **Quick access.** with **Continue with Google** (and
-  **Continue with Apple** where Apple login is on) and **Already have a pubky? Import it**, and
-  starts only what the person clicks. Google opens in a popup from that click, also when
-  Passport itself runs in a popup; Passport never sends its own tab to Google.
+- **No identity, Apple login off:** Passport goes straight to Google, in the same tab or popup
+  it was opened in, and returns to your request afterwards. There is no choice screen and no
+  second popup. Importing a pubky is offered on Passport's start page, not here.
+- **No identity, Apple login on:** Passport shows **Quick access.** with
+  **Continue with Google**, **Continue with Apple** and **Already have a pubky? Import it**, and
+  starts only what the person clicks. Google then opens in a popup from that click.
 
 Either way the person ends on the review of your request and approves with an explicit click.
 
@@ -374,6 +376,32 @@ A `success` message means the approval reached the relay; keep waiting for the S
 - Do not embed Passport in an iframe; it sends `frame-ancestors 'none'`.
 
 ## Same-tab navigation
+
+Your app opens Passport without naming a provider. During authorization, when an identity must
+be created or restored and Google is the only provider (Apple login off), Passport starts Google
+automatically in the current Passport tab or window, including when Passport itself was opened as
+a popup; there is no Google button to click and no nested Google popup. **Use other identity** on
+the review does the same. If the last identity is removed while your request is open, Passport
+shows **Continue with Google** and the import link and waits for the click; Google then opens in
+a popup, as it does where Apple login is on. There, Passport first shows
+**Continue with Google**, **Continue with Apple** and the import link, and starts only what the
+person clicks; Google opens in a popup from that click and Passport stays on `/authorize`.
+Apple's two steps normally reuse one window opened from the Continue with Apple click. If that
+window closes before handoff, the second-step screen explains iCloud and offers Continue with
+Apple again. Existing local identities still go straight to capability review; signing in with a
+provider does not grant app permissions without that review. Passport's own pages (start page,
+Add identity, Connect Google, Detach) always open Google in a popup from a click.
+
+The same-tab Google round trip uses the existing origin-root callback URI. Passport temporarily
+saves the validated Pubky request, OAuth state/nonce, and continuation in `sessionStorage`. That
+saved attempt is accepted for five minutes and only once, and it is removed the next time the tab
+loads Passport's `/` or `/authorize`, used or not. Google tokens stay only in memory, and the
+response fragment is scrubbed before hydration. After identity setup, Passport returns to
+`/authorize#d=…` for the existing scrubbed review and relay approval. Missing, expired, or blocked
+storage fails closed. A denial or failure at Google shows a screen with a retry and never sends
+the person back to Google by itself. Back there returns through the original cancel callback, or
+to the review when this browser already has an identity. Reloading after the callback has been
+consumed requires starting authorization again.
 
 Passport also works without a popup. Before navigating the current page to Passport, save the
 pending flow with `flow.saveLocal()` in `sessionStorage`. Passport returns by navigating to your
