@@ -4,15 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createPassportAuth,
-  POLL_INTERVAL_MS,
-  MAX_POLL_RETRIES,
-  POPUP_CHECK_INTERVAL_MS,
-  SUCCESS_GRACE_MS,
   type PassportAuth,
   type PassportAuthOptions,
   type PassportPubky,
   type PassportSignInResult,
 } from "./index";
+import {
+  MAX_POLL_RETRIES,
+  POLL_INTERVAL_MS,
+  POPUP_CHECK_INTERVAL_MS,
+  SUCCESS_GRACE_MS,
+} from "./timing";
 import {
   AUTHORIZATION_URL,
   FakeFlow,
@@ -40,7 +42,6 @@ function create(options: Partial<PassportAuthOptions> = {}): PassportAuth {
     pubky,
     capabilities: "/pub/example.app/:rw",
     clientId: "example.app",
-    appName: "Example App",
     instance: INSTANCE,
     callbackUrl: "/passport/return",
     timeoutMs: TIMEOUT_MS,
@@ -189,7 +190,6 @@ describe("starting the flow", () => {
       {
         clientId: "example.app",
         xCallback: {
-          xSource: "Example App",
           xSuccess: `${PAGE_ORIGIN}/passport/return?passport-attempt=${id}&passport-outcome=success`,
           xError: `${PAGE_ORIGIN}/passport/return?passport-attempt=${id}&passport-outcome=error`,
           xCancel: `${PAGE_ORIGIN}/passport/return?passport-attempt=${id}&passport-outcome=cancel`,
@@ -203,7 +203,7 @@ describe("starting the flow", () => {
     void passport.signIn();
 
     const options = startOptions();
-    expect(options).toEqual({ clientId: "example.app", xCallback: { xSource: "Example App" } });
+    expect(options).toEqual({ clientId: "example.app" });
   });
 
   it("asks for a signed approval when any capability has an e action", () => {

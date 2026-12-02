@@ -151,7 +151,10 @@ test("approving in Passport returns the Session from the relay and closes the po
   const harness = await setUp(page);
   const popup = await signIn(page);
   await expect(popup).toHaveURL(new RegExp(`^${harness.passportOrigin}/authorize`, "u"));
-  await expect(popup.getByRole("heading", { name: "Sign in to Example App" })).toBeVisible();
+  // Passport names the requester by the verified callback host, never by an app-chosen name.
+  await expect(
+    popup.getByRole("complementary", { name: `Signing in to ${new URL(page.url()).host}` }),
+  ).toBeVisible();
   await expect(page.locator("#state")).toHaveText("pending");
 
   await popup.getByRole("button", { name: "Authorize", exact: true }).click();
@@ -289,7 +292,7 @@ test("without callbackUrl Passport shows its own result and the Session still ar
 }) => {
   const harness = await setUp(page, { "no-callback": "" });
   const popup = await signIn(page);
-  expect((await fixtureState(page)).starts[0]!.xCallback).toEqual({ xSource: "Example App" });
+  expect((await fixtureState(page)).starts[0]!.xCallback).toBeUndefined();
 
   await popup.getByRole("button", { name: "Authorize", exact: true }).click();
 

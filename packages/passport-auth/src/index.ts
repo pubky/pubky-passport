@@ -10,22 +10,17 @@ import {
   returnUrl,
   type PassportOutcome,
 } from "./protocol.js";
+import {
+  MAX_POLL_RETRIES,
+  POLL_INTERVAL_MS,
+  POPUP_CHECK_INTERVAL_MS,
+  POPUP_CLOSED_CONFIRMATIONS,
+  SUCCESS_GRACE_MS,
+} from "./timing.js";
 
 export { PassportConfigError } from "./config.js";
 export type { PassportOutcome } from "./protocol.js";
 
-/** How often a closed popup is checked for. Two checks in a row confirm it. */
-export const POPUP_CHECK_INTERVAL_MS = 500;
-const POPUP_CLOSED_CONFIRMATIONS = 2;
-/** Pause between relay polls. */
-export const POLL_INTERVAL_MS = 250;
-/**
- * After `success` the popup closes and the Session should follow within seconds. A forged or lost
- * `success` must not keep the attempt pending until the deadline.
- */
-export const SUCCESS_GRACE_MS = 30_000;
-/** Network or relay errors in a row that a poll retries (with backoff) before ending as `failed`. */
-export const MAX_POLL_RETRIES = 3;
 const POPUP_NAME_PREFIX = "pubky-passport-";
 
 export type PassportFailureReason =
@@ -72,8 +67,6 @@ export interface PassportAuthOptions {
   capabilities: string;
   /** Your app's identifier, typically its domain. */
   clientId: string;
-  /** Name Passport shows for your app (`x-source`), at most 128 characters. */
-  appName: string;
   /** Passport origin. Default `https://passport.pubky.app`. */
   instance?: string | undefined;
   /** Callback page on this page's origin, HTTPS only. Without it Passport shows its own result screen. */
@@ -308,14 +301,15 @@ export function createPassportAuth(options: PassportAuthOptions): PassportAuth {
     const callbacks = config.callbackUrl;
     const flowOptions: GrantAuthFlowOptions = {
       clientId: config.clientId,
-      xCallback: callbacks
+      ...(callbacks
         ? {
-            xSource: config.appName,
-            xSuccess: returnUrl(callbacks, attempt.id, "success"),
-            xError: returnUrl(callbacks, attempt.id, "error"),
-            xCancel: returnUrl(callbacks, attempt.id, "cancel"),
+            xCallback: {
+              xSuccess: returnUrl(callbacks, attempt.id, "success"),
+              xError: returnUrl(callbacks, attempt.id, "error"),
+              xCancel: returnUrl(callbacks, attempt.id, "cancel"),
+            },
           }
-        : { xSource: config.appName },
+        : {}),
       ...(config.signedApproval ? { approvalFormat: "signedApprovalV1" as const } : {}),
     };
     attempt.sdkCallPending = true;

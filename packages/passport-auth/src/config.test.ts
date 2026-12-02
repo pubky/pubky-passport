@@ -9,7 +9,6 @@ function options(overrides: Partial<PassportAuthOptions> = {}): PassportAuthOpti
     pubky: new FakePubky(),
     capabilities: "/pub/example.app/:rw",
     clientId: "example.app",
-    appName: "Example App",
     ...overrides,
   };
 }
@@ -93,21 +92,6 @@ describe("createPassportAuth options", () => {
   it("accepts an empty capability list and nested /pub and /priv paths", () => {
     for (const capabilities of ["", "/pub/example.app/:rw", "/priv/example.app/:rwe"])
       expect(() => createPassportAuth(options({ capabilities }))).not.toThrow();
-  });
-
-  it.each([
-    ["too long", "x".repeat(129)],
-    ["empty", "   "],
-    ["a control character", "Example\u0007App"],
-    ["a bidi override", "Example‮App"],
-    ["a zero-width space", "Example​App"],
-    ["not a string", 5],
-  ])("refuses an appName that is %s", (_, appName) => {
-    expect(configError({ appName }).option).toBe("appName");
-  });
-
-  it("accepts a 128-character appName", () => {
-    expect(() => createPassportAuth(options({ appName: "x".repeat(128) }))).not.toThrow();
   });
 
   it.each(["", "x".repeat(254), undefined])("refuses clientId %#", (clientId) => {

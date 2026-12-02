@@ -27,7 +27,6 @@ const passport = createPassportAuth({
   pubky: new Pubky(),
   capabilities: "/pub/example.app/:rw",
   clientId: "example.app",
-  appName: "Example App",
   callbackUrl: "/passport/return",
 });
 
@@ -196,8 +195,7 @@ defines the protocol and key derivation. The `0.16.1` SDK also bounds received r
 
 - Build the Passport URL as `/authorize#d=${encodeURIComponent(flow.authorizationUrl)}`. Passport
   rejects requests that carry a query string.
-- Set `xSource` to a short display name of at most 128 characters. Passport shows the callback
-  host separately because `xSource` is not a verified identity.
+- Leave out `xSource`. Passport doesn't display it: it names the requester by the callback host.
 - Open the popup without `noopener` or `noreferrer`, otherwise Passport cannot message your page.
 - `Cross-Origin-Opener-Policy: same-origin` on your page severs the popup: `window.opener` becomes
   `null` in Passport and your `popup` reference reports `closed`. Use `same-origin-allow-popups`
@@ -281,7 +279,6 @@ export async function signInWithPassport(): Promise<Session> {
     const flow = await pubky.startGrantAuthFlow(CAPABILITIES, AuthFlowKind.signin(), {
       clientId: CLIENT_ID,
       xCallback: {
-        xSource: "Example App",
         xSuccess: callbackUrl("success"),
         xError: callbackUrl("error"),
         xCancel: callbackUrl("cancel"),

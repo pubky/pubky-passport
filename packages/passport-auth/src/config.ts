@@ -5,8 +5,6 @@ import { returnUrl } from "./protocol.js";
 export const DEFAULT_INSTANCE = "https://passport.pubky.app";
 export const DEFAULT_TIMEOUT_MS = 300_000;
 
-/** Same limits Passport applies to the request (`pubkyAuthRequestParser.ts`, `pubkyAuthUrls.ts`). */
-const MAXIMUM_APP_NAME_LENGTH = 128;
 const MAXIMUM_CLIENT_ID_BYTES = 253;
 const MAXIMUM_CALLBACK_LENGTH = 2_048;
 /**
@@ -16,8 +14,6 @@ const MAXIMUM_CALLBACK_LENGTH = 2_048;
 const MAXIMUM_ENCODED_CALLBACKS_LENGTH = 4_096;
 /** Largest delay `setTimeout` accepts without firing at once. */
 const MAXIMUM_TIMEOUT_MS = 2_147_483_647;
-// Matches UNSAFE_SOURCE_CHARACTERS in Passport's request parser.
-const UNSAFE_NAME = /[\p{Cc}\p{Zl}\p{Zp}؜​‎‏‪-‮⁠⁦-⁩﻿]/u;
 const ROOT_PATHS: ReadonlySet<string> = new Set(["/", "/pub", "/pub/", "/priv", "/priv/"]);
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -37,7 +33,6 @@ export interface ResolvedConfig {
   capabilities: string;
   signedApproval: boolean;
   clientId: string;
-  appName: string;
   callbackUrl: string | undefined;
   timeoutMs: number;
 }
@@ -45,7 +40,6 @@ export interface ResolvedConfig {
 export interface ConfigInput {
   capabilities: string;
   clientId: string;
-  appName: string;
   instance?: string | undefined;
   callbackUrl?: string | undefined;
   timeoutMs?: number | undefined;
@@ -58,7 +52,6 @@ export function resolveConfig(input: ConfigInput, pageUrl: string): ResolvedConf
     capabilities,
     signedApproval: requestsKeys(capabilities),
     clientId: resolveClientId(input.clientId),
-    appName: resolveAppName(input.appName),
     callbackUrl:
       input.callbackUrl === undefined ? undefined : resolveCallback(input.callbackUrl, pageUrl),
     timeoutMs: resolveTimeout(input.timeoutMs ?? DEFAULT_TIMEOUT_MS),
@@ -132,16 +125,6 @@ function resolveClientId(input: unknown): string {
       `Use 1 to ${MAXIMUM_CLIENT_ID_BYTES} bytes, typically your app's domain.`,
     );
   return input;
-}
-
-function resolveAppName(input: unknown): string {
-  const name = typeof input === "string" ? input.trim().normalize("NFC") : "";
-  if (!name || name.length > MAXIMUM_APP_NAME_LENGTH || UNSAFE_NAME.test(name))
-    throw new PassportConfigError(
-      "appName",
-      `Use 1 to ${MAXIMUM_APP_NAME_LENGTH} characters without control, bidirectional or zero-width characters.`,
-    );
-  return name;
 }
 
 function resolveCallback(input: unknown, pageUrl: string): string {

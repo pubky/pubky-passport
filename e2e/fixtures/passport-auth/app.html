@@ -19,7 +19,6 @@
         pubky: createFakePubky(params.get("relay")),
         capabilities: params.get("caps") ?? "/pub/example.app/:rw",
         clientId: "example.app",
-        appName: "Example App",
         instance: params.get("instance"),
         ...(params.has("no-callback") ? {} : { callbackUrl: "/passport/return" }),
         ...(params.has("timeout") ? { timeoutMs: Number(params.get("timeout")) } : {}),

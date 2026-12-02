@@ -23,7 +23,6 @@ const passport = createPassportAuth({
   pubky: new Pubky(),
   capabilities: "/pub/example.app/:rw",
   clientId: "example.app",
-  appName: "Example App",
   callbackUrl: "/passport/return", // optional, see below
 });
 
@@ -80,7 +79,6 @@ await passport.signIn({ signal: AbortSignal.timeout(60_000) });
 | `pubky`        |                              | Your app's `Pubky` instance.                                                            |
 | `capabilities` |                              | Comma-separated, e.g. `/pub/example.app/:rw`. Roots (`/`, `/pub`, `/priv`) are refused. |
 | `clientId`     |                              | Your app's identifier, typically its domain.                                            |
-| `appName`      |                              | Shown in Passport, at most 128 characters. Not a verified identity.                     |
 | `instance`     | `https://passport.pubky.app` | Passport origin. `http` only on `localhost`, `127.0.0.1` or `[::1]`.                    |
 | `callbackUrl`  | none                         | Callback page on this page's origin, HTTPS only.                                        |
 | `timeoutMs`    | `300000`                     | Deadline for one attempt.                                                               |
