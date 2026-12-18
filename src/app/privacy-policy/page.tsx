@@ -17,7 +17,7 @@ export default function PrivacyPolicyPage() {
       </p>
       <LegalSection title="SCOPE">
         <p>
-          This Privacy Policy (“Policy”) describes how Synonym Software Ltd. (“Synonym”, “we”, “us”)
+          This Privacy Policy (“Policy”) describes how Synonym Software, S.A. de C.V. (“Synonym”, “we”, “us”)
           treats personal information in connection with Pubky Passport, the web application at
           passport.pubky.app, and the services we operate for it (“Passport”).
         </p>
