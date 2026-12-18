@@ -52,7 +52,7 @@ export default function TermsOfServicePage() {
         <p>
           These Terms constitute the entire agreement and understanding with respect to the access
           or use of Passport, between you (referred to as “you”, “your”, or “User”) and Synonym
-          Software Ltd., a company operating under the laws of the Republic of El Salvador, located
+          Software, S.A. de C.V., a company operating under the laws of the Republic of El Salvador, located
           at 87 Avenida Norte, Calle El Mirador, Edificio Torre Futura, Oficina 06, Nivel 11,
           Colonia Escalón, Del Municipio de San Salvador, Departamento de San Salvador, Código
           Postal 01101, República de El Salvador (referred to as “Synonym”, “we”, “us”, or “our”)
